@@ -62,14 +62,15 @@ describe('containPanel', () => {
     expect(child.props).toEqual(props)
   })
 
-  it('is what the tab body returns', () => {
+  it('is what the overlay dialog wraps panels with', () => {
     // A wiring guard, not a style check: dropping the boundary (or going back to
-    // CALLING the panel here, which runs it outside the boundary) is a silent
-    // regression — the seat then retires the tab body for the whole page and the
-    // panel goes white with nothing to read.
-    const source = readFileSync(new URL('../src/client/sidebar-native.ts', import.meta.url), 'utf8')
-    expect(source).toMatch(/return containPanel\(props\.sessionId, tab\.component, bodyProps\)/)
-    expect(source).not.toMatch(/tab\.component\(bodyProps\)/)
+    // CALLING the panel directly, which runs it outside the boundary) would crash
+    // the entire floating overlay instead of isolating the failure in place.
+    const source = readFileSync(new URL('../src/client/AskDialog.tsx', import.meta.url), 'utf8')
+    expect(source).toMatch(/containPanel\(sessionId, AskPanel,/)
+    expect(source).toMatch(/containPanel\(`\$\{sessionId\}:history`, HistoryPanel,/)
+    expect(source).not.toMatch(/AskPanel\(/)
+    expect(source).not.toMatch(/HistoryPanel\(/)
   })
 })
 

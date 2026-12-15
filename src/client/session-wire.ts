@@ -25,7 +25,9 @@ import type {
   SidebarqaAssistantStreamFrame,
   SidebarqaHistoryEntry,
   SidebarqaHistoryRecord,
+  SidebarqaModelCatalog,
   SidebarqaModelSelection,
+  SidebarqaModelsRemote,
   SidebarqaObservableSnapshot,
   SidebarqaRemoteResult,
   SidebarqaSessionAddress,
@@ -242,4 +244,50 @@ export function followSession(
     cancelled = true
     controller.abort()
   }
+}
+
+let attachedModelsRemote: SidebarqaModelsRemote | undefined
+
+/**
+ * Attach (or, with `undefined`, detach) the DSH `remote.models` namespace
+ * resolved via soft `ctx.inject(['remote', 'remote.models'], ...)`.
+ */
+export function attachModelsRemote(service: SidebarqaModelsRemote | undefined): void {
+  attachedModelsRemote = service
+}
+
+/**
+ * Read the Host-generation model catalog across both DSH 0.3+ (`remote.models.catalog`)
+ * and DSH 0.2.x (`remote.session.modelCatalog`), without throwing on an uninjected
+ * Cordis `remote.models` getter.
+ */
+export function loadModelCatalog(
+  ctx: Context,
+): Promise<SidebarqaRemoteResult<SidebarqaModelCatalog>> | null {
+  if (attachedModelsRemote !== undefined && typeof attachedModelsRemote.catalog === 'function') {
+    return attachedModelsRemote.catalog()
+  }
+  try {
+    const lookedUp = typeof ctx.get === 'function'
+      ? (ctx.get('remote.models') as SidebarqaModelsRemote | undefined)
+      : undefined
+    if (lookedUp !== undefined && typeof lookedUp.catalog === 'function') {
+      return lookedUp.catalog()
+    }
+  } catch {
+    // ignore — try direct property / legacy fallback
+  }
+  try {
+    const modelsRemote = ctx.remote?.models
+    if (modelsRemote !== undefined && typeof modelsRemote.catalog === 'function') {
+      return modelsRemote.catalog()
+    }
+  } catch {
+    // ignore Cordis uninjected getter trap when host lacks remote.models
+  }
+  const sessionRemote = ctx.remote?.session
+  if (sessionRemote !== undefined && typeof sessionRemote.modelCatalog === 'function') {
+    return sessionRemote.modelCatalog()
+  }
+  return null
 }

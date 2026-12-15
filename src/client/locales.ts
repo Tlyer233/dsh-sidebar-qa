@@ -142,6 +142,9 @@ export const zh = {
   /** Panel crash strip (`panel-boundary.tsx`) — contained, not fatal. */
   errPanelCrashed: '面板渲染出错：{detail}',
   panelCrashHint: '错误已就地隔离，标签页本身还在。可以重试，或切换一次会话再回来。',
+  dialogClose: '关闭',
+  dialogHistory: '追问记录',
+  dialogBackToAsk: '返回追问',
 }
 
 /** Every copy key (the `zh` key set is authoritative). */
@@ -248,6 +251,9 @@ export const en: Record<CopyKey, string> = {
   errModelFailed: 'Model load failed: {detail}',
   errPanelCrashed: 'The panel failed to render: {detail}',
   panelCrashHint: 'The failure was contained in place — the tab itself is intact. Retry, or switch sessions and come back.',
+  dialogClose: 'Close',
+  dialogHistory: 'History',
+  dialogBackToAsk: 'Back',
 }
 
 /** The slice of the DSH locale service this module reads (structural). */

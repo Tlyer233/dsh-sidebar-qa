@@ -193,3 +193,51 @@ describe('followSession', () => {
     expect(seen).toEqual(['snapshot:12:3', 'event:12', 'frame:chunk', 'frame:end'])
   })
 })
+
+describe('loadModelCatalog', () => {
+  it('uses soft-injected models remote first without touching uninjected ctx.remote.models', async () => {
+    const { attachModelsRemote, loadModelCatalog } = await import('../src/client/session-wire.ts')
+    const catalog = {
+      default: { provider: 'p1', model: 'm1' },
+      routableProviders: ['p1'],
+      groups: [],
+      failures: [],
+    }
+    attachModelsRemote({
+      catalog: async () => ({ ok: true, value: catalog }),
+    })
+    try {
+      const remote = {}
+      Object.defineProperty(remote, 'models', {
+        get() { throw new Error('cannot get property "remote.models" without inject') },
+      })
+      const ctx = { remote } as unknown as Context
+      const res = await loadModelCatalog(ctx)
+      expect(res).toEqual({ ok: true, value: catalog })
+    } finally {
+      attachModelsRemote(undefined)
+    }
+  })
+
+  it('catches uninjected Cordis remote.models trap and falls back to legacy session.modelCatalog', async () => {
+    const { attachModelsRemote, loadModelCatalog } = await import('../src/client/session-wire.ts')
+    attachModelsRemote(undefined)
+    const legacyCatalog = {
+      default: { provider: 'legacy', model: 'm-old' },
+      routableProviders: ['legacy'],
+      groups: [],
+      failures: [],
+    }
+    const remote = {
+      session: {
+        modelCatalog: async () => ({ ok: true, value: legacyCatalog }),
+      },
+    }
+    Object.defineProperty(remote, 'models', {
+      get() { throw new Error('cannot get property "remote.models" without inject') },
+    })
+    const ctx = { remote } as unknown as Context
+    const res = await loadModelCatalog(ctx)
+    expect(res).toEqual({ ok: true, value: legacyCatalog })
+  })
+})

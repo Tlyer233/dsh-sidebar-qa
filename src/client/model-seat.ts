@@ -61,23 +61,8 @@ export interface ModelSeatInput {
   strategy: SidebarqaHistoryStrategy
   /** The model the user pinned for the NEXT ask, or null. */
   pendingModel: SidebarqaModelSelection | null
-  /** Resolved config; null while it is still loading or after a failed load. */
+  /** Resolved config; retained on the input face while draft follows the parent model. */
   config: ModelSeatConfig | null
-}
-
-/**
- * The configured answer model as a selection, or null when it cannot be used.
- * An unusable config (still loading, or an empty provider/model) falls back to
- * showing the read session's own current model rather than a half-empty chip.
- */
-function configSelection(config: ModelSeatConfig | null): SidebarqaModelSelection | null {
-  if (config === null) return null
-  if (config.answerProvider === '' || config.answerModel === '') return null
-  return {
-    provider: config.answerProvider,
-    model: config.answerModel,
-    ...config.answerReasoningEffort === '' ? {} : { reasoningEffort: config.answerReasoningEffort },
-  }
 }
 
 /**
@@ -103,9 +88,11 @@ export function resolveModelSeat(input: ModelSeatInput): ModelSeatBinding {
     }
   }
 
+  // New compressed/trim follow-ups default to the current main conversation's
+  // model (`value: null` shows `parentSessionId`'s current selection until overridden).
   return {
     sessionId: input.parentSessionId,
     mode: 'draft',
-    value: input.pendingModel ?? configSelection(input.config),
+    value: input.pendingModel ?? null,
   }
 }

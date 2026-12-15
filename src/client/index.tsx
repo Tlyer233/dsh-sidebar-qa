@@ -1,37 +1,31 @@
 /**
- * Client half of dsh-sidebar-qa: the 「提问」 selection action injected into DSH's
- * native `conversation.chat.selection-actions` pill, and this plugin's two
- * sidebar tabs (追问 / 追问记录).
- *
- * ## The sidebar seam
- *
- * The tabs go into DSH's OWN dockable right column
- * (`@deepseek-ai/dsh-client-ui-sidebar-right`, DSH ≥ 0.1.5-alpha.1).
- * `sidebar-native.ts` owns that vocabulary — it probes for the services, registers
- * the types, their bodies and their live titles, and opens them. This file only
- * describes its two tabs in that module's terms; the panels never see a service.
+ * Client half of dsh-sidebar-qa:
+ * - 「提问」 selection action injected into DSH's `conversation.chat.selection-actions` pill
+ * - 「提问」 header tab injected beside 「对话」「轨迹」 via `conversation.session.header.utilities`
+ * - Floating Q&A dialog rendered in DSH's `shell.overlay` layer
+ * - Settings section in DSH's settings dialog
  *
  * ## Degradation
  *
- * The sidebar and slot services are deliberately NOT in the cordis `inject` list,
- * and must never be added to it: cordis has no optional-dependency form, so an
- * injected service that a host does not provide parks this plugin's fiber — and a
- * parked fiber fails the ENTIRE web boot rather than skipping this plugin. They
- * are probed with `ctx.get` instead.
+ * Slot services (`slots`) and `locale` / `uiWorkspace` are deliberately NOT in
+ * the cordis `inject` list: cordis has no optional-dependency form, so an
+ * injected service a host does not provide parks this plugin's fiber and fails
+ * the entire web boot. They are probed via `ctx.get` / `internal/service`.
  */
 import type { Context } from '../context-types.ts'
-import { AskPanel } from './AskPanel.tsx'
-import { HistoryPanel } from './HistoryPanel.tsx'
+import { createAskDialog } from './AskDialog.tsx'
+import { createHeaderAskTab } from './HeaderAskTab.tsx'
 import { createSelectionAskAction } from './SelectionAskAction.tsx'
+import { installHeaderAskTab } from './header-slot.ts'
+import { installAskOverlay } from './overlay-slot.ts'
 import { installSelectionAction } from './selection-slot.ts'
 import { attachLocale, en, LOCALE_NS, t, zh } from './locales.ts'
-import { iconOf } from './host-primitives.ts'
-import { createSidebarqaStore, type SidebarqaStore } from './store.ts'
+import { attachModelsRemote } from './session-wire.ts'
+import { createSidebarqaStore } from './store.ts'
 import { resolveCurrentSessionId } from './current-session.ts'
 import type { PendingQuote } from './store.ts'
 import { ConfigSection } from './settings-section.tsx'
 import { installSettingsSection } from './settings-slot.ts'
-import { installSidebarTabs, type SidebarTab } from './sidebar-native.ts'
 
 /**
  * Services required before mounting. `remote` is the typed client RPC service
@@ -71,35 +65,9 @@ export const inject = ['sessions', 'remote', 'remote.session', 'workspaces']
  * @param store - the plugin's own store, merged into every panel's props.
  * @returns the tab descriptors.
  */
-function sidebarTabSpecs(store: SidebarqaStore): readonly SidebarTab[] {
-  return [
-    {
-      role: 'ask',
-      id: 'dsh-sidebar-qa:ask',
-      kind: 'ask',
-      order: 60,
-      icon: iconOf('IconQuestionOutline', 14),
-      title: () => t('askTabTitle'),
-      description: () => t('askGuideDesc'),
-      component: props => <AskPanel {...props} store={store} />,
-    },
-    {
-      role: 'history',
-      id: 'dsh-sidebar-qa:history',
-      kind: 'history',
-      order: 70,
-      icon: iconOf('IconQueueOutline', 14),
-      title: () => t('histTabTitle'),
-      description: () => t('histGuideDesc'),
-      component: props => <HistoryPanel {...props} store={store} />,
-    },
-  ]
-}
-
 /**
  * Client plugin body.
- * @param ctx - the client cordis context (sessions, remote, workspaces, and
- *   whichever sidebar backend the deployment composed).
+ * @param ctx - the client cordis context (sessions, remote, workspaces, and slots).
  */
 export function apply(ctx: Context): void {
   // An UNCONDITIONAL first line, on purpose: this is the one line that tells a
@@ -138,23 +106,33 @@ export function apply(ctx: Context): void {
     lctx.effect(() => () => { attachLocale(undefined) }, 'dsh-sidebar-qa: locale detach')
   })
 
-  // ── Sidebar ───────────────────────────────────────────────────────────────
-  // Registered on DSH's own right column as soon as it exists: the services may
-  // be published after this plugin's `apply`, so the opener is a forwarding
-  // surface rather than a service handle. Nothing about this is synchronous.
-  const sidebar = installSidebarTabs(ctx, { tabs: sidebarTabSpecs(store) })
+  // DSH 0.3+ moved `modelCatalog()` from `remote.session` to `remote.models`.
+  // Soft-inject `'remote.models'` so DSH 0.3+ populates it without parking the
+  // plugin fiber if run on an older DSH release.
+  ctx.inject(['remote', 'remote.models'], (mctx) => {
+    const models = mctx.remote.models
+    if (models === undefined) return
+    attachModelsRemote(models)
+    mctx.effect(() => () => { attachModelsRemote(undefined) }, 'dsh-sidebar-qa: models remote detach')
+  })
+
+  // ── Floating Q&A dialog + Header 「提问」 tab ─────────────────────────────
+  // Mounted in DSH's frame-wide `shell.overlay` layer and per-session header
+  // utilities seat (aligned beside 「对话」「轨迹」); no right-sidebar drawer tabs.
+  const AskDialog = createAskDialog(ctx, store)
+  installAskOverlay(ctx, { component: AskDialog })
+
+  const HeaderAskTab = createHeaderAskTab(ctx, store)
+  installHeaderAskTab(ctx, { label: () => t('askPopoverButton'), component: HeaderAskTab })
 
   // ── Settings page ─────────────────────────────────────────────────────────
-  // The config panel lives in DSH's own settings as a section. Independent of the
-  // sidebar (and of whether the sidebar exists at all), so it is installed on its own.
+  // The config panel lives in DSH's own settings as a section.
   installSettingsSection(ctx, { label: () => t('cfgNavLabel'), component: ConfigSection })
 
-  // Capture a selection → park the quote → open the ask tab. The quote goes on
-  // the OPEN (not only into the store) because an external plugin may also open
-  // this tab with a quote of its own; both ride the same channel.
+  // Capture a selection → park the quote → open the floating Q&A dialog.
   const onAsk = (quote: PendingQuote, sessionId: string): void => {
     store.setPendingQuote(sessionId, quote)
-    sidebar.openAsk({ sessionId }, { quote: quote.text, messageId: quote.messageId, role: quote.role })
+    store.openAskDialog(sessionId)
   }
 
   // Inject the 「提问」 action into DSH's official `conversation.chat.selection-actions`

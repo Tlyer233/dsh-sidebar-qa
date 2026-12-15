@@ -31,7 +31,7 @@ import { useLocaleRevision } from './use-locale.ts'
 import { useProjectionValue } from './use-projection.ts'
 import { iconOf } from './host-primitives.ts'
 import { Glyph } from './primitives.ts'
-import { modelSelectionOfProjection, remoteErrorText } from './session-wire.ts'
+import { loadModelCatalog, modelSelectionOfProjection, remoteErrorText } from './session-wire.ts'
 import { effectiveEffortOf, isNoopSelection, modelChoiceId, modelChoicesOf, modelSelectionOf } from './model-menu.ts'
 import type { ModelSeatMode } from './model-seat.ts'
 import css from './ask-panel.module.css'
@@ -198,7 +198,12 @@ export function ModelSelect({
     setDir(prev => ({ ...prev, status: 'loading', error: null }))
     // The catalog is Host-generation state, not session state: no address, and
     // the current selection rides the projection instead of this response.
-    void ctx.remote.session.modelCatalog().then((result) => {
+    const pending = loadModelCatalog(ctx)
+    if (pending === null) {
+      setDir(prev => ({ ...prev, status: 'error', error: 'model catalog remote unavailable' }))
+      return
+    }
+    void pending.then((result) => {
       if (gen !== generation.current) return
       if (!result.ok) {
         // Bind the failure before the closure: narrowing on `result` (a const)

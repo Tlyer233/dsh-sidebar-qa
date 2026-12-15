@@ -16,7 +16,6 @@
  * upstream change can break.
  */
 import { Component, createElement, type ComponentType, type ErrorInfo, type ReactElement, type ReactNode } from 'react'
-import type { SidebarqaTabComponentProps } from '../context-types.ts'
 import { t } from './locales.ts'
 import { useLocaleRevision } from './use-locale.ts'
 import css from './panel-boundary.module.css'
@@ -44,10 +43,10 @@ export interface PanelBoundaryProps {
  * @param props - the panel's props.
  * @returns the contained element to return from the tab body.
  */
-export function containPanel(
+export function containPanel<P extends object>(
   resetKey: string,
-  Panel: ComponentType<SidebarqaTabComponentProps>,
-  props: SidebarqaTabComponentProps,
+  Panel: ComponentType<P>,
+  props: P,
 ): ReactElement {
   return createElement(PanelBoundary, { resetKey, children: createElement(Panel, props) })
 }

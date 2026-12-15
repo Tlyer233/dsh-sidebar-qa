@@ -67,30 +67,19 @@ describe('resolveModelSeat: a new ask under compressed/trim', () => {
     expect(seat.sessionId).toBe('parent-1')
     expect(seat.mode).toBe('draft')
   })
-  it('shows the configured answer model — what the child will actually use', () => {
-    expect(resolveModelSeat(input()).value).toEqual({
-      provider: 'deepseek-official',
-      model: 'deepseek-v4-flash',
-      reasoningEffort: 'off',
-    })
+  it('defaults to the parent main model when no draft override is picked', () => {
+    expect(resolveModelSeat(input()).value).toBeNull()
   })
   it('treats trim the same as compressed', () => {
     expect(resolveModelSeat(input({ strategy: 'trim' }))).toEqual(resolveModelSeat(input()))
   })
-  it('lets a pinned draft win over the config', () => {
+  it('lets a pinned draft win over the parent default', () => {
     expect(resolveModelSeat(input({ pendingModel: PENDING })).value).toEqual(PENDING)
   })
-  it('falls back to the parent current model while the config loads', () => {
+  it('stays on the parent current model while config is absent or partial', () => {
     expect(resolveModelSeat(input({ config: null })).value).toBeNull()
-  })
-  it('falls back when the configured channel or model is empty', () => {
     expect(resolveModelSeat(input({ config: { ...CONFIG, answerProvider: '' } })).value).toBeNull()
     expect(resolveModelSeat(input({ config: { ...CONFIG, answerModel: '' } })).value).toBeNull()
-  })
-  it('omits the effort key entirely when the config names none', () => {
-    const value = resolveModelSeat(input({ config: { ...CONFIG, answerReasoningEffort: '' } })).value
-    expect(value).not.toBeNull()
-    expect(Object.hasOwn(value ?? {}, 'reasoningEffort')).toBe(false)
   })
   it('keeps the draft across an inherit detour', () => {
     const pinned = input({ pendingModel: PENDING })

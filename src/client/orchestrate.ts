@@ -24,7 +24,7 @@ import type { Context } from '../context-types.ts'
 import type { SidebarqaHistoryStrategy } from '../config.ts'
 import { workspaceOwningSession } from './history-scope.ts'
 import { sidebarqaApi, type ContextResult, type SidebarqaConfigView } from './api.ts'
-import { currentModelOf, mintRequestId, unwrapRemote } from './session-wire.ts'
+import { currentModelOf, loadModelCatalog, mintRequestId, unwrapRemote } from './session-wire.ts'
 import { buildFirstMessage, followUpTitle, parseUserMessage, topicFromQuote } from './injection.ts'
 import { hasTurnEnded, transcriptOf } from './answer.ts'
 import { buildTitleInput } from '../title.ts'
@@ -97,6 +97,18 @@ async function trySelectModel(
     if (!result.ok) console.warn('[dsh-sidebar-qa] selectModel failed:', result.error.message)
   } catch (error) {
     console.warn('[dsh-sidebar-qa] selectModel failed:', error)
+  }
+}
+
+/** Best-effort read of the host catalog's default selection when a blank parent has no projection yet. */
+async function catalogDefaultSelection(ctx: Context): Promise<SidebarqaModelSelection | undefined> {
+  try {
+    const pending = loadModelCatalog(ctx)
+    if (pending === null) return undefined
+    const result = await pending
+    return result.ok ? result.value.default : undefined
+  } catch {
+    return undefined
   }
 }
 
@@ -230,7 +242,12 @@ export async function askFollowUp(
   const context = await contextPromise
 
   await tryRename(ctx, sideSessionId, followUpTitle(topicFromQuote(quote.text, prompts.fallbackTopic)))
-  await trySelectModel(ctx, sideSessionId, config, input.modelOverride)
+  await trySelectModel(
+    ctx,
+    sideSessionId,
+    config,
+    input.modelOverride ?? currentModel ?? (await catalogDefaultSelection(ctx)),
+  )
 
   const text = buildFirstMessage(context.text, quote, question, label, locale)
   await tryPrompt(ctx, sideSessionId, text)

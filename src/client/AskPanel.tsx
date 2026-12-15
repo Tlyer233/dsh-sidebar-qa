@@ -40,6 +40,10 @@ import css from './ask-panel.module.css'
 
 interface AskPanelProps extends Omit<SidebarqaTabComponentProps, 'store'> {
   store: SidebarqaStore
+  /** Optional follow-up session id to focus when opened from history inside the dialog. */
+  requestedChildId?: string | null
+  /** Monotonic open counter used to trigger requested child focus and input autofocus. */
+  dialogRevision?: number
 }
 
 type Phase = 'idle' | 'asking' | 'answering' | 'error'
@@ -59,7 +63,7 @@ interface LiveStream {
 const LIVE_ROW_SEQ = Number.MAX_SAFE_INTEGER
 
 export function AskPanel(props: AskPanelProps) {
-  const { ctx, scope, visible, store, sidebar } = props
+  const { ctx, scope, visible, store, sidebar, requestedChildId, dialogRevision } = props
   // Follow the DSH language: t() reads at call time, so this single root
   // re-render re-localizes the whole subtree (keep it free of React.memo).
   const localeRevision = useLocaleRevision()
@@ -243,6 +247,15 @@ export function AskPanel(props: AskPanelProps) {
     if (scrollRef.current !== null) scrollRef.current.scrollTop = 0
   }, [following])
 
+  // Sync explicit child focus when opened from the in-dialog history list.
+  useEffect(() => {
+    if (requestedChildId !== undefined && requestedChildId !== null && requestedChildId !== '') {
+      setActiveChildId(requestedChildId)
+      setPhase('idle')
+      setError(null)
+    }
+  }, [requestedChildId, dialogRevision])
+
   // Seed the per-ask strategy selector — and the model seat's drafted default —
   // from the configured values. One request feeds both.
   useEffect(() => {
@@ -425,6 +438,7 @@ export function AskPanel(props: AskPanelProps) {
           },
         )
         setActiveChildId(result.sideSessionId)
+        setPendingModel(null)
         // The inherit fork can degrade to compressed when the parent is
         // mid-turn; surface that so the user knows the context was not full.
         if (result.strategy !== strategy) {
@@ -512,7 +526,7 @@ export function AskPanel(props: AskPanelProps) {
           <button
             type="button"
             className={css.newAsk}
-            onClick={() => { setActiveChildId(null); setPhase('idle'); setError(null) }}
+            onClick={() => { setActiveChildId(null); setPendingModel(null); setPhase('idle'); setError(null) }}
           >
             {t('askNewAsk')}
           </button>

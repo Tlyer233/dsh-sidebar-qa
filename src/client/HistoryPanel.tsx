@@ -36,12 +36,14 @@ const FoldArrow = iconOf('IconTriangleRightFill', 14)
 
 interface HistoryPanelProps extends Omit<SidebarqaTabComponentProps, 'store'> {
   store: SidebarqaStore
+  /** Optional click handler when hosted inside the floating Q&A dialog. */
+  onSelectSession?: (sessionId: string) => void
 }
 
 /** How often the relative-time labels refresh while the tab is visible. */
 const NOW_TICK_MS = 60_000
 
-export function HistoryPanel({ ctx, store, scope, visible, sidebar, tab }: HistoryPanelProps) {
+export function HistoryPanel({ ctx, store, scope, visible, sidebar, tab, onSelectSession }: HistoryPanelProps) {
   // Follow the DSH language: t() reads at call time, so this single root
   // re-render re-localizes the whole tree (keep it free of React.memo). The
   // returned revision is unused here — subscribing IS the point.
@@ -51,16 +53,17 @@ export function HistoryPanel({ ctx, store, scope, visible, sidebar, tab }: Histo
     () => store.getSnapshot(),
   )
 
-  // Neither the tab chip nor panel expansion needs anything from this panel:
-  // `sidebar-native.ts` registers a live title seat (so the chip re-localizes on
-  // its own), and `openTab` expands the column as part of placing the tab.
-
-  // Land (or focus) this plugin's history tab in a session's sidebar. Stable
-  // across renders so the tree's nodes do not re-render on every tick; `sidebar`
-  // is the occurrence handed down once per navigation.
+  // Land (or focus) the follow-up view for a selected session. Stable across
+  // renders so tree rows do not re-render on every tick.
   const openHistory = useCallback(
-    (sessionId: string) => { sidebar?.openHistory({ sessionId }) },
-    [sidebar],
+    (sessionId: string) => {
+      if (onSelectSession !== undefined) {
+        onSelectSession(sessionId)
+        return
+      }
+      sidebar?.openHistory({ sessionId })
+    },
+    [onSelectSession, sidebar],
   )
 
   // The workspace feed (session↔workspace membership is not in the session

@@ -114,4 +114,51 @@ describe('createSidebarqaStore', () => {
     expect(store.getSnapshot()).toBe(before) // snapshot identity untouched
     off()
   })
+
+  it('tracks floating ask dialog open, toggle, close, and subtree removal', () => {
+    const store = createSidebarqaStore()
+    store.addChild('main1', 'side1')
+    expect(store.getSnapshot().dialog).toEqual({
+      open: false,
+      sessionId: null,
+      childSessionId: null,
+      revision: 0,
+    })
+
+    store.openAskDialog('main1')
+    expect(store.getSnapshot().dialog).toEqual({
+      open: true,
+      sessionId: 'main1',
+      childSessionId: null,
+      revision: 1,
+    })
+
+    // Toggle on the same session closes the dialog.
+    store.toggleAskDialog('main1')
+    expect(store.getSnapshot().dialog.open).toBe(false)
+
+    // Toggle on another session opens it there, and closing twice is a no-op.
+    store.toggleAskDialog('main2')
+    expect(store.getSnapshot().dialog).toEqual({
+      open: true,
+      sessionId: 'main2',
+      childSessionId: null,
+      revision: 2,
+    })
+    store.closeAskDialog()
+    const afterClose = store.getSnapshot()
+    store.closeAskDialog()
+    expect(store.getSnapshot()).toBe(afterClose)
+
+    // Removing an open child or root session updates/closes dialog state cleanly.
+    store.openAskDialog('main1', 'side1')
+    store.removeSession('side1')
+    expect(store.getSnapshot().dialog.open).toBe(true)
+    expect(store.getSnapshot().dialog.childSessionId).toBeNull()
+
+    store.addChild('main1', 'side2')
+    store.removeSession('main1')
+    expect(store.getSnapshot().dialog.open).toBe(false)
+    expect(store.getSnapshot().dialog.sessionId).toBeNull()
+  })
 })

@@ -640,8 +640,8 @@ export interface SidebarqaSessionRemote {
     Promise<SidebarqaRemoteResult<{ title: string; seq: number }>>
   selectModel(request: { sessionId: string; provider: string; model: string; reasoningEffort?: string }):
     Promise<SidebarqaRemoteResult<{ selected: SidebarqaModelSelection }>>
-  /** The Host-generation advisory catalog (no session address: it is global). */
-  modelCatalog(): Promise<SidebarqaRemoteResult<SidebarqaModelCatalog>>
+  /** The Host-generation advisory catalog (moved to `ctx.remote.models.catalog` in DSH 0.3+). */
+  modelCatalog?(): Promise<SidebarqaRemoteResult<SidebarqaModelCatalog>>
   prompt(
     request: {
       /** Client-minted identity persisted on the exact accepted user message. */
@@ -680,13 +680,19 @@ export interface SidebarqaSessionRemote {
   ): AsyncIterable<SidebarqaFollowFrame>
 }
 
+/** The generated `models` Remote namespace (`ctx.remote.models` in DSH 0.3+). */
+export interface SidebarqaModelsRemote {
+  /** The Host-generation advisory catalog (no session address: it is global). */
+  catalog(): Promise<SidebarqaRemoteResult<SidebarqaModelCatalog>>
+}
+
 /**
- * The typed client Remote service (`ctx.remote`). Only the `session` namespace
- * is mirrored; reaching it requires BOTH `'remote'` and `'remote.session'` in
- * the plugin's inject list (each namespace is its own cordis service).
+ * The typed client Remote service (`ctx.remote`). Reaching a namespace may
+ * require `'remote.<ns>'` (each namespace is its own cordis service).
  */
 export interface SidebarqaRemoteService {
   session: SidebarqaSessionRemote
+  models?: SidebarqaModelsRemote
 }
 
 /** One workspace row the client reads (workspaceId + accounted session ids). */

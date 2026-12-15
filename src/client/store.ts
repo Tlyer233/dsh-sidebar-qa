@@ -26,6 +26,14 @@ export interface PendingQuote {
   selectionEnd?: number
 }
 
+/** Floating ask dialog state (transient per page load, not persisted). */
+export interface SidebarqaDialogState {
+  readonly open: boolean
+  readonly sessionId: string | null
+  readonly childSessionId: string | null
+  readonly revision: number
+}
+
 /** The immutable store snapshot consumed through useSyncExternalStore. */
 export interface SidebarqaStoreSnapshot {
   /** parent session id → child (follow-up) session ids (creation order). */
@@ -34,12 +42,20 @@ export interface SidebarqaStoreSnapshot {
   childToParent: Record<string, string>
   /** per-session transient pending quote. */
   pendingBySession: Record<string, PendingQuote>
+  /** floating ask dialog state. */
+  dialog: SidebarqaDialogState
 }
 
 export interface SidebarqaStore {
   getSnapshot(): SidebarqaStoreSnapshot
   subscribe(fn: () => void): () => void
   setPendingQuote(sessionId: string, quote: PendingQuote | null): void
+  /** Open (or focus) the floating ask dialog for one conversation session. */
+  openAskDialog(sessionId: string, childSessionId?: string | null): void
+  /** Close the floating ask dialog. */
+  closeAskDialog(): void
+  /** Toggle the floating ask dialog for `sessionId` (switch session if open on another). */
+  toggleAskDialog(sessionId: string): void
   addChild(parentSessionId: string, childSessionId: string): void
   childrenOf(parentSessionId: string): readonly string[]
   parentOf(childSessionId: string): string | undefined
@@ -151,6 +167,7 @@ export function createSidebarqaStore(): SidebarqaStore {
   let titledSessions = loadTitled()
   let collapsedSessions = loadCollapsed()
   let pendingBySession: Record<string, PendingQuote> = {}
+  let dialog: SidebarqaDialogState = { open: false, sessionId: null, childSessionId: null, revision: 0 }
   const listeners = new Set<() => void>()
   // The snapshot is cached so getSnapshot() returns a STABLE reference until a
   // mutation invalidates it (useSyncExternalStore's no-tearing contract — a
@@ -173,9 +190,32 @@ export function createSidebarqaStore(): SidebarqaStore {
         parentToChildren,
         childToParent: reverseIndex(parentToChildren),
         pendingBySession,
+        dialog,
       }
     }
     return cachedSnapshot
+  }
+
+  const openAskDialog = (sessionId: string, childSessionId: string | null = null): void => {
+    if (sessionId === '') return
+    dialog = {
+      open: true,
+      sessionId,
+      childSessionId,
+      revision: dialog.revision + 1,
+    }
+    notify()
+  }
+
+  const closeAskDialog = (): void => {
+    if (!dialog.open) return
+    dialog = {
+      open: false,
+      sessionId: null,
+      childSessionId: null,
+      revision: dialog.revision,
+    }
+    notify()
   }
 
   return {
@@ -187,6 +227,16 @@ export function createSidebarqaStore(): SidebarqaStore {
       else next[sessionId] = quote
       pendingBySession = next
       notify()
+    },
+    openAskDialog,
+    closeAskDialog,
+    toggleAskDialog(sessionId: string): void {
+      if (sessionId === '') return
+      if (dialog.open && dialog.sessionId === sessionId) {
+        closeAskDialog()
+        return
+      }
+      openAskDialog(sessionId)
     },
     addChild(parentSessionId: string, childSessionId: string): void {
       if (parentSessionId === '' || childSessionId === '') return
@@ -258,6 +308,11 @@ export function createSidebarqaStore(): SidebarqaStore {
         for (const id of subtree) nextCollapsed.delete(id)
         collapsedSessions = nextCollapsed
         saveCollapsed(nextCollapsed)
+      }
+      if (dialog.open && dialog.sessionId !== null && subtree.includes(dialog.sessionId)) {
+        dialog = { open: false, sessionId: null, childSessionId: null, revision: dialog.revision }
+      } else if (dialog.open && dialog.childSessionId !== null && subtree.includes(dialog.childSessionId)) {
+        dialog = { ...dialog, childSessionId: null }
       }
       notify()
     },

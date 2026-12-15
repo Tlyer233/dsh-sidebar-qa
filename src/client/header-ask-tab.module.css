@@ -1,0 +1,101 @@
+/*
+ * Matches DSH's conversation view tabs (`对话` / `轨迹`) in both stock DSH
+ * and `dsh-claude-style` (where `[data-dsh-view-tabs]` lifts `.tabs` into the
+ * header row with compact 26px height and bottom underline indicator).
+ */
+.anchor {
+  display: none;
+}
+
+.stripHost {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+/* Under dsh-claude-style `[data-dsh-view-tabs]` (`gap: 8px`), tuck by 2px so
+   our button shares the same 6px interval as the native view tabs. */
+:global(body[data-dsh-claude-style] [data-dsh-view-tabs]) .stripHost {
+  margin-inline-end: -2px;
+}
+
+.tabButton {
+  --dsh-qa-tab-inline: 10px;
+  position: relative;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 35px;
+  margin: -10px 0 0;
+  padding: 10px var(--dsh-qa-tab-inline) 9px;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+
+:global(body[data-dsh-claude-style] [data-dsh-view-tabs]) .tabButton {
+  --dsh-qa-tab-inline: var(--dsh-view-tab-inline-padding, 6px);
+  min-height: 0;
+  height: 26px;
+  margin: 0;
+  padding: 3px var(--dsh-qa-tab-inline) 4px;
+  transition: color 140ms ease;
+}
+
+.tabButton::after {
+  content: '';
+  position: absolute;
+  left: var(--dsh-qa-tab-inline);
+  right: var(--dsh-qa-tab-inline);
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: transparent;
+  pointer-events: none;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.tabButton:hover,
+.tabButton:focus-visible {
+  color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 78%, var(--dsw-alias-label-primary));
+  outline: none;
+}
+
+.tabButton:hover::after,
+.tabButton:focus-visible::after {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 78%, var(--dsw-alias-label-primary));
+}
+
+.tabButton[data-active='true'] {
+  color: var(--dsw-alias-state-business-primary);
+}
+
+.tabButton[data-active='true']::after {
+  background: var(--dsw-alias-state-business-primary);
+}
+
+/* Fallback when the host view-tab strip is collapsed (e.g. only Chat view). */
+.fallbackButton {
+  composes: tabButton;
+  min-height: 26px;
+  height: 26px;
+  margin: 0;
+  padding: 3px 6px 4px;
+  --dsh-qa-tab-inline: 6px;
+}
+
+.tabLabel {
+  display: block;
+  max-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
