@@ -127,6 +127,7 @@ export function AskPanel(props: AskPanelProps) {
   const archivedIds = useMemo(() => archivedSetOf(ctx), [ctx, workspaceList])
 
   const [activeChildId, setActiveChildId] = useState<string | null>(null)
+  const manualNewAskRef = useRef(false)
   const [question, setQuestion] = useState('')
   const [phase, setPhase] = useState<Phase>('idle')
   const [error, setError] = useState<string | null>(null)
@@ -243,6 +244,7 @@ export function AskPanel(props: AskPanelProps) {
   // snapshot on purpose: this effect also clears the composer, so re-running it
   // on every session-feed tick would wipe a half-typed question.
   useEffect(() => {
+    manualNewAskRef.current = false
     const list = store.childrenOf(sessionId)
     const feed = ctx.sessions.list.getSnapshot()
     setActiveChildId(lastFollowableFollowUp(list, feed.byId, archivedSetOf(ctx), feed.phase === 'ready'))
@@ -267,9 +269,18 @@ export function AskPanel(props: AskPanelProps) {
     if (scrollRef.current !== null) scrollRef.current.scrollTop = 0
   }, [following])
 
+  // Hydrate active follow-up if host lineage arrives asynchronously after mount.
+  useEffect(() => {
+    if (activeChildId !== null || manualNewAskRef.current || pendingQuote !== null || phase !== 'idle') return
+    const list = snapshot.parentToChildren[sessionId] ?? []
+    const next = lastFollowableFollowUp(list, sessionList.byId, archivedIds, feedReady)
+    if (next !== null) setActiveChildId(next)
+  }, [activeChildId, archivedIds, feedReady, pendingQuote, phase, sessionId, sessionList.byId, snapshot.parentToChildren])
+
   // Sync explicit child focus when opened from the in-dialog history list.
   useEffect(() => {
     if (requestedChildId !== undefined && requestedChildId !== null && requestedChildId !== '') {
+      manualNewAskRef.current = false
       setActiveChildId(requestedChildId)
       setPhase('idle')
       setError(null)
@@ -279,6 +290,7 @@ export function AskPanel(props: AskPanelProps) {
   // Start a new follow-up when clicking the header `+` button.
   useEffect(() => {
     if (newAskRevision === undefined || newAskRevision === 0) return
+    manualNewAskRef.current = true
     setActiveChildId(null)
     setPendingModel(null)
     setPhase('idle')
@@ -467,6 +479,7 @@ export function AskPanel(props: AskPanelProps) {
             if (next === 'answering') setPhase('answering')
           },
         )
+        manualNewAskRef.current = false
         setActiveChildId(result.sideSessionId)
         setPendingModel(null)
         // The inherit fork can degrade to compressed when the parent is
@@ -507,6 +520,7 @@ export function AskPanel(props: AskPanelProps) {
   // Cancel a parked quote: clear both channels and return to the latest
   // follow-up that can be read, else the empty hint.
   const clearQuote = (): void => {
+    manualNewAskRef.current = false
     store.setPendingQuote(sessionId, null)
     consumeMeta()
     setActiveChildId(latestFollowableChild(ctx, store, sessionId))
@@ -516,7 +530,9 @@ export function AskPanel(props: AskPanelProps) {
 
   /** Drop a stale row (and its subtree) from this plugin's own mapping. */
   const removeStale = (id: string): void => {
+    manualNewAskRef.current = false
     store.removeSession(id)
+    void sidebarqaApi.lineageRemove(id).catch(() => {})
     setActiveChildId(latestFollowableChild(ctx, store, sessionId))
     setPhase('idle')
     setError(null)

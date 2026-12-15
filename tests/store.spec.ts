@@ -161,4 +161,32 @@ describe('createSidebarqaStore', () => {
     expect(store.getSnapshot().dialog.open).toBe(false)
     expect(store.getSnapshot().dialog.sessionId).toBeNull()
   })
+
+  it('merges remote lineage edges and drops tombstoned removedIds', () => {
+    const store = createSidebarqaStore()
+    store.addChild('main1', 'side-local')
+    store.addChild('main1', 'side-deleted')
+
+    let notified = 0
+    const off = store.subscribe(() => { notified += 1 })
+    const changed = store.mergeParentMap(
+      {
+        main1: ['side-remote', 'side-deleted'],
+        'side-remote': ['nested'],
+      },
+      ['side-deleted'],
+    )
+    expect(changed).toBe(true)
+    expect(notified).toBe(1)
+    expect(store.childrenOf('main1')).toEqual(['side-local', 'side-remote'])
+    expect(store.childrenOf('side-remote')).toEqual(['nested'])
+    expect(store.parentOf('side-deleted')).toBeUndefined()
+
+    // No-op merge preserves snapshot identity and does not notify
+    const snap = store.getSnapshot()
+    expect(store.mergeParentMap({ main1: ['side-remote'] }, ['side-deleted'])).toBe(false)
+    expect(store.getSnapshot()).toBe(snap)
+    expect(notified).toBe(1)
+    off()
+  })
 })

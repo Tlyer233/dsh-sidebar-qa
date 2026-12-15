@@ -211,6 +211,7 @@ export async function askFollowUp(
       const text = buildFirstMessage(null, quote, question, label, locale)
       await tryPrompt(ctx, sideSessionId, text)
       store.addChild(parentSessionId, sideSessionId)
+      void sidebarqaApi.lineageAdd(parentSessionId, sideSessionId).catch(() => {})
       onPhase?.('answering')
       return { sideSessionId, parentSessionId, degraded: false, strategy }
     }
@@ -253,6 +254,7 @@ export async function askFollowUp(
   await tryPrompt(ctx, sideSessionId, text)
 
   store.addChild(parentSessionId, sideSessionId)
+  void sidebarqaApi.lineageAdd(parentSessionId, sideSessionId).catch(() => {})
   onPhase?.('answering')
   return { sideSessionId, parentSessionId, degraded: context.degraded, strategy }
 }

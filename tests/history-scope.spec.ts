@@ -3,7 +3,7 @@ import type { SidebarqaWorkspaceView } from '../src/context-types.ts'
 import {
   filterHistoryToWorkspace, followUpAvailability, isFollowable, lastFollowableFollowUp,
   removeSubtree, rootsOf, sessionStatus, subtreeIds,
-  subtreeLatestUpdatedAt, workspaceOwningSession,
+  subtreeLatestUpdatedAt, workspaceAllowedSessionIds, workspaceOwningSession,
 } from '../src/client/history-scope.ts'
 
 function workspace(id: string, sessionIds: string[]): SidebarqaWorkspaceView {
@@ -55,6 +55,23 @@ describe('filterHistoryToWorkspace', () => {
   it('returns an empty map when nothing is in the workspace', () => {
     const tree = { main1: ['side1'] }
     expect(filterHistoryToWorkspace(tree, new Set(['other']))).toEqual({})
+  })
+})
+
+describe('workspaceAllowedSessionIds', () => {
+  it('includes unowned descendants whose root lives in the current workspace while excluding sessions owned elsewhere', () => {
+    const wsA = workspace('a', ['main1'])
+    const wsB = workspace('b', ['main2', 'claimed-side'])
+    const tree = {
+      main1: ['forked-side', 'claimed-side'],
+      'forked-side': ['nested'],
+      main2: ['other-side'],
+    }
+    const allowed = workspaceAllowedSessionIds([wsA, wsB], wsA, tree)
+    expect(filterHistoryToWorkspace(tree, allowed)).toEqual({
+      main1: ['forked-side'],
+      'forked-side': ['nested'],
+    })
   })
 })
 

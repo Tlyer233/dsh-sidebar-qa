@@ -48,6 +48,36 @@ export function filterHistoryToWorkspace(
 }
 
 /**
+ * Expand a workspace's explicit `sessionIds` with any unowned descendants in
+ * `parentToChildren` whose parent/root belongs to `currentWorkspace` (so
+ * forked or host-recovered follow-ups still show up under their workspace).
+ */
+export function workspaceAllowedSessionIds(
+  workspaces: readonly SidebarqaWorkspaceView[],
+  currentWorkspace: SidebarqaWorkspaceView,
+  parentToChildren: Readonly<Record<string, readonly string[]>>,
+): Set<string> {
+  const allowed = new Set<string>(currentWorkspace.sessionIds)
+  const claimedElsewhere = new Set<string>()
+  for (const ws of workspaces) {
+    if (ws.workspaceId === currentWorkspace.workspaceId) continue
+    for (const sid of ws.sessionIds) {
+      if (!allowed.has(sid)) claimedElsewhere.add(sid)
+    }
+  }
+  const queue = [...allowed]
+  while (queue.length > 0) {
+    const parentId = queue.shift() as string
+    for (const childId of parentToChildren[parentId] ?? []) {
+      if (allowed.has(childId) || claimedElsewhere.has(childId)) continue
+      allowed.add(childId)
+      queue.push(childId)
+    }
+  }
+  return allowed
+}
+
+/**
  * The tree roots: parents that are not themselves a child in the map. Recompute
  * this on the FILTERED map — a child whose parent was filtered out must not
  * resurface as a root (it belongs to another workspace's subtree).

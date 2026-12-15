@@ -15,8 +15,16 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { Context, SidebarqaSessionListSnapshot, SidebarqaTabComponentProps } from '../context-types.ts'
 import type { SidebarqaStore } from './store.ts'
+import { sidebarqaApi } from './api.ts'
 import { resolveCurrentSessionId } from './current-session.ts'
-import { filterHistoryToWorkspace, rootsOf, sessionStatus, subtreeLatestUpdatedAt, workspaceOwningSession } from './history-scope.ts'
+import {
+  filterHistoryToWorkspace,
+  rootsOf,
+  sessionStatus,
+  subtreeLatestUpdatedAt,
+  workspaceAllowedSessionIds,
+  workspaceOwningSession,
+} from './history-scope.ts'
 import { timeLabel } from './history-time.ts'
 import { t } from './locales.ts'
 import { iconOf } from './host-primitives.ts'
@@ -105,12 +113,19 @@ export function HistoryPanel({
   // active session, or it is still ungrouped), fall back to the unfiltered
   // tree so records are never hidden by an undeterminable scope.
   const currentSessionId = scope.sessionId !== '' ? scope.sessionId : resolveCurrentSessionId(sessionList)
+  const rootSessionId = currentSessionId === undefined ? undefined : store.rootOf(currentSessionId)
   const currentWorkspace = currentSessionId === undefined
     ? undefined
     : workspaceOwningSession(workspaceList.items, currentSessionId)
+      ?? (rootSessionId !== undefined && rootSessionId !== currentSessionId
+        ? workspaceOwningSession(workspaceList.items, rootSessionId)
+        : undefined)
   const parentToChildren = currentWorkspace === undefined
     ? snapshot.parentToChildren
-    : filterHistoryToWorkspace(snapshot.parentToChildren, new Set(currentWorkspace.sessionIds))
+    : filterHistoryToWorkspace(
+        snapshot.parentToChildren,
+        workspaceAllowedSessionIds(workspaceList.items, currentWorkspace, snapshot.parentToChildren),
+      )
 
   // Archive set (registry-global): an archived session is hidden from every
   // workspace's sessionIds but still accounted — its mapping row survives, so
@@ -228,7 +243,10 @@ function TreeNode(props: {
             type="button"
             className={css.remove}
             title={t('histRemoveTitle')}
-            onClick={() => { store.removeSession(id) }}
+            onClick={() => {
+              store.removeSession(id)
+              void sidebarqaApi.lineageRemove(id).catch(() => {})
+            }}
           >
             {t('commonRemove')}
           </button>

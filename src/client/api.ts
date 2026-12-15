@@ -77,6 +77,12 @@ export interface SidebarqaConfigEnvelope {
   revision?: number
 }
 
+/** Host-persisted + recovered follow-up lineage graph. */
+export interface SidebarqaLineageView {
+  parentToChildren: Record<string, string[]>
+  removedIds?: string[]
+}
+
 /** The sidebarqa API surface (session scope-free; the route fences itself). */
 export const sidebarqaApi = {
   context: (payload: Record<string, unknown>, signal?: AbortSignal) =>
@@ -94,4 +100,12 @@ export const sidebarqaApi = {
       patch,
       ...(expectedRevision !== undefined ? { expectedRevision } : {}),
     }),
+  lineageGet: (
+    payload: { seed?: Record<string, string[]>; candidateChildIds?: string[] } = {},
+    signal?: AbortSignal,
+  ) => call<SidebarqaLineageView>('lineage.get', payload as Record<string, unknown>, signal),
+  lineageAdd: (parentSessionId: string, childSessionId: string, signal?: AbortSignal) =>
+    call<{ parentToChildren: Record<string, string[]> }>('lineage.add', { parentSessionId, childSessionId }, signal),
+  lineageRemove: (sessionId: string, signal?: AbortSignal) =>
+    call<SidebarqaLineageView>('lineage.remove', { sessionId }, signal),
 }

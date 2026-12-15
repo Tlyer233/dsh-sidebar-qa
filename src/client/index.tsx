@@ -19,6 +19,7 @@ import { createSelectionAskAction } from './SelectionAskAction.tsx'
 import { installHeaderAskTab } from './header-slot.ts'
 import { installAskOverlay } from './overlay-slot.ts'
 import { installSelectionAction } from './selection-slot.ts'
+import { sidebarqaApi } from './api.ts'
 import { attachLocale, en, LOCALE_NS, t, zh } from './locales.ts'
 import { attachModelsRemote } from './session-wire.ts'
 import { createSidebarqaStore } from './store.ts'
@@ -79,6 +80,46 @@ export function apply(ctx: Context): void {
 
   // One store per activation (no module-level singletons — the official createXXX factory rule).
   const store = createSidebarqaStore()
+
+  // Hydrate follow-up lineage from the DSH host store (plus automatic recovery
+  // of any existing `❓` follow-up sessions when localStorage lacks them).
+  let disposed = false
+  let seedSynced = false
+  const requestedCandidates = new Set<string>()
+  const triggerLineageSync = (): void => {
+    if (disposed) return
+    const feed = ctx.sessions.list.getSnapshot()
+    const snapshot = store.getSnapshot()
+    const unlinkedFollowUps: string[] = []
+    for (const [id, summary] of Object.entries(feed.byId)) {
+      if (snapshot.childToParent[id] !== undefined) continue
+      const title = summary.displayTitle || summary.title || ''
+      if (title.startsWith('❓') && !requestedCandidates.has(id)) {
+        unlinkedFollowUps.push(id)
+      }
+    }
+    if (seedSynced && unlinkedFollowUps.length === 0) return
+    seedSynced = true
+    for (const id of unlinkedFollowUps) requestedCandidates.add(id)
+    void sidebarqaApi.lineageGet({
+      seed: snapshot.parentToChildren,
+      candidateChildIds: unlinkedFollowUps,
+    }).then((res) => {
+      if (!disposed) {
+        store.mergeParentMap(res.parentToChildren, res.removedIds)
+      }
+    }).catch(() => {
+      // Host older than lineage API or offline test: keep localStorage-only map.
+    })
+  }
+  triggerLineageSync()
+  const stopLineageWatch = ctx.sessions.list.subscribe(() => {
+    triggerLineageSync()
+  })
+  ctx.effect(() => () => {
+    disposed = true
+    stopLineageWatch()
+  }, 'dsh-sidebar-qa: lineage sync')
 
   // ── DSH language ──────────────────────────────────────────────────────────
   // The locale service is OPTIONAL (mirror of the host half's `settings`

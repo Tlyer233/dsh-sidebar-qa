@@ -58,6 +58,15 @@ import {
 } from './title.ts'
 import { promptLocaleOf } from './prompt-locale.ts'
 import { catalogModelId } from './model-compat.ts'
+import {
+  addEdgeToState,
+  defaultLineagePath,
+  loadLineageState,
+  mergeParentMaps,
+  recoverOrphanedFollowUps,
+  removeSessionFromState,
+  saveLineageState,
+} from './lineage.ts'
 import type {
   SidebarqaCatalog,
   SidebarqaLlmMessage,
@@ -239,6 +248,14 @@ function buildApi(
   getConfigFace: () => SidebarqaConfigFace | undefined,
   getRefusal: () => SidebarqaSettingsSeamReason | undefined,
 ): Record<string, ApiMethod> {
+  const inspectedNonFollowUps = new Set<string>()
+  let lineageChain: Promise<unknown> = Promise.resolve()
+  const runLineage = <T>(fn: () => Promise<T> | T): Promise<T> => {
+    const next = lineageChain.then(fn, fn)
+    lineageChain = next.catch(() => {})
+    return next
+  }
+
   // Resolve at use time: provider catalogs may load/change after apply().
   // Stored config and config.get remain untouched; config is the effective
   // answer selection consumed by the panel and the ask orchestrator.
@@ -434,6 +451,80 @@ function buildApi(
         return { degraded: true, title: null, reason: 'error' }
       }
     },
+    'lineage.get': (payload): Promise<{ parentToChildren: Record<string, string[]>; removedIds: string[] }> =>
+      runLineage(async () => {
+        const record = (payload !== null && typeof payload === 'object' ? payload : {}) as {
+          seed?: unknown
+          candidateChildIds?: unknown
+        }
+        const filePath = defaultLineagePath()
+        let state = loadLineageState(filePath)
+        let dirty = false
+
+        if (record.seed !== null && typeof record.seed === 'object' && !Array.isArray(record.seed)) {
+          const merged = mergeParentMaps(
+            state.parentToChildren,
+            record.seed as Record<string, unknown>,
+            new Set(state.removedIds),
+          )
+          if (JSON.stringify(merged) !== JSON.stringify(state.parentToChildren)) {
+            state = { ...state, parentToChildren: merged }
+            dirty = true
+          }
+        }
+
+        const hints = Array.isArray(record.candidateChildIds)
+          ? record.candidateChildIds.filter((item): item is string => typeof item === 'string' && item !== '')
+          : undefined
+        const recovered = await recoverOrphanedFollowUps(ctx.sessionQuery, state, {
+          ...(hints === undefined ? {} : { hintChildIds: hints }),
+          inspectedNonFollowUps,
+        })
+        if (recovered.recovered) {
+          state = recovered.state
+          dirty = true
+        }
+
+        if (dirty) {
+          try {
+            saveLineageState(state, filePath)
+          } catch (error) {
+            console.warn('[dsh-sidebar-qa] failed to save lineage state:', error)
+          }
+        }
+        return { parentToChildren: state.parentToChildren, removedIds: state.removedIds }
+      }),
+    'lineage.add': (payload): Promise<{ parentToChildren: Record<string, string[]> }> =>
+      runLineage(() => {
+        const parentSessionId = requireString(payload, 'parentSessionId')
+        const childSessionId = requireString(payload, 'childSessionId')
+        const filePath = defaultLineagePath()
+        const state = loadLineageState(filePath)
+        const updated = addEdgeToState(state, parentSessionId, childSessionId)
+        if (updated.changed) {
+          try {
+            saveLineageState(updated.state, filePath)
+          } catch (error) {
+            console.warn('[dsh-sidebar-qa] failed to save lineage edge:', error)
+          }
+        }
+        return { parentToChildren: updated.state.parentToChildren }
+      }),
+    'lineage.remove': (payload): Promise<{ parentToChildren: Record<string, string[]>; removedIds: string[] }> =>
+      runLineage(() => {
+        const sessionId = requireString(payload, 'sessionId')
+        const filePath = defaultLineagePath()
+        const state = loadLineageState(filePath)
+        const updated = removeSessionFromState(state, sessionId)
+        if (updated.changed) {
+          try {
+            saveLineageState(updated.state, filePath)
+          } catch (error) {
+            console.warn('[dsh-sidebar-qa] failed to save lineage removal:', error)
+          }
+        }
+        return { parentToChildren: updated.state.parentToChildren, removedIds: updated.state.removedIds }
+      }),
   }
 }
 

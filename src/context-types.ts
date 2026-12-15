@@ -75,9 +75,40 @@ export interface SidebarqaSurfaceSnapshot {
   events: SidebarqaSurfaceEvent[]
 }
 
-/** The sessionQuery service face (only readSurface is needed). */
+/** Lightweight header mirror from `sessionQuery.listSessions()`. */
+export interface SidebarqaSessionHeader {
+  readonly id: string
+  readonly createdAt?: number
+  readonly cwd?: string
+  readonly parentSession?: string
+  readonly origin?: 'subagent' | 'side' | 'rewind'
+}
+
+/** Lightweight session record returned by `sessionQuery.listSessions()`. */
+export interface SidebarqaSessionRecord {
+  readonly header: SidebarqaSessionHeader
+  readonly formatStatus?: 'current' | 'migration-required'
+}
+
+/** Per-session result item returned by `sessionQuery.readTitleSnapshots()`. */
+export type SidebarqaTitleSnapshotResult =
+  | {
+    readonly status: 'fulfilled'
+    readonly value: {
+      readonly session: SidebarqaSessionHeader
+      readonly title?: { readonly title?: string }
+    }
+  }
+  | {
+    readonly status: 'rejected'
+    readonly reason: unknown
+  }
+
+/** The sessionQuery service face (`readSurface` required; corpus/title queries optional). */
 export interface SidebarqaSessionQueryService {
   readSurface(sessionId: string): Promise<SidebarqaSurfaceSnapshot>
+  listSessions?(signal?: AbortSignal): Promise<SidebarqaSessionRecord[]>
+  readTitleSnapshots?(sessionIds: readonly string[], signal?: AbortSignal): Promise<SidebarqaTitleSnapshotResult[]>
 }
 
 /** One message passed to the fast summarize model (structural Message mirror). */

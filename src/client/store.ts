@@ -57,6 +57,15 @@ export interface SidebarqaStore {
   /** Toggle the floating ask dialog for `sessionId` (switch session if open on another). */
   toggleAskDialog(sessionId: string): void
   addChild(parentSessionId: string, childSessionId: string): void
+  /**
+   * Merge host-persisted / recovered parent→child edges into this client store
+   * (applying any host-side tombstones in `removedIds`). Returns true when the
+   * mapping changed.
+   */
+  mergeParentMap(
+    incoming: Readonly<Record<string, readonly string[]>>,
+    removedIds?: readonly string[],
+  ): boolean
   childrenOf(parentSessionId: string): readonly string[]
   parentOf(childSessionId: string): string | undefined
   /** Whether a session is a follow-up session (has a parent in the mapping). */
@@ -247,6 +256,55 @@ export function createSidebarqaStore(): SidebarqaStore {
       parentToChildren = next
       saveMap(next)
       notify()
+    },
+    mergeParentMap(
+      incoming: Readonly<Record<string, readonly string[]>>,
+      removedIds: readonly string[] = [],
+    ): boolean {
+      let next = parentToChildren
+      let changed = false
+      const dropped = new Set<string>()
+      for (const removedId of removedIds) {
+        if (removedId === '') continue
+        dropped.add(removedId)
+        const known = next[removedId] !== undefined
+          || Object.values(next).some(children => children.includes(removedId))
+        if (known) {
+          next = removeSubtree(next, removedId)
+          changed = true
+        }
+      }
+
+      const reverse = reverseIndex(next)
+      const createsCycle = (parentId: string, childId: string): boolean => {
+        let cur: string | undefined = parentId
+        const seen = new Set<string>()
+        while (cur !== undefined && !seen.has(cur)) {
+          if (cur === childId) return true
+          seen.add(cur)
+          cur = reverse[cur]
+        }
+        return false
+      }
+
+      for (const [parentId, children] of Object.entries(incoming)) {
+        if (parentId === '' || !Array.isArray(children)) continue
+        for (const childId of children) {
+          if (childId === '' || childId === parentId) continue
+          if (dropped.has(childId) || reverse[childId] !== undefined) continue
+          if (createsCycle(parentId, childId)) continue
+          const current = next[parentId] ?? []
+          next = { ...next, [parentId]: [...current, childId] }
+          reverse[childId] = parentId
+          changed = true
+        }
+      }
+
+      if (!changed) return false
+      parentToChildren = next
+      saveMap(next)
+      notify()
+      return true
     },
     childrenOf(parentSessionId: string): readonly string[] {
       return parentToChildren[parentSessionId] ?? []
