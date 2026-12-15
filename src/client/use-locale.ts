@@ -11,9 +11,9 @@
  * per locale because `MarkdownText` caches its streaming render on it.
  *
  * The hook deliberately takes no `ctx`: `ConfigPanel` (rendered by the DSH
- * settings shell) and `SelectionPopover` (its own body root) never receive one,
- * and reading the module holder is what lets one hook serve every root —
- * including the right column's title seat, which renders outside all of them.
+ * settings shell) and `SelectionAskAction` (rendered in the selection-actions
+ * slot) never receive one, and reading the module holder is what lets one hook
+ * serve every root — including the right column's title seat.
  */
 import { useSyncExternalStore } from 'react'
 import { activeLocaleId, subscribeLocale } from './locales.ts'

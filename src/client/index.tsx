@@ -1,7 +1,7 @@
 /**
- * Client half of dsh-sidebar-qa: the selection-capture controller + floating
- * 「添加到对话」/「提问」 popover, and this plugin's two sidebar tabs (追问 /
- * 追问记录).
+ * Client half of dsh-sidebar-qa: the 「提问」 selection action injected into DSH's
+ * native `conversation.chat.selection-actions` pill, and this plugin's two
+ * sidebar tabs (追问 / 追问记录).
  *
  * ## The sidebar seam
  *
@@ -13,23 +13,19 @@
  *
  * ## Degradation
  *
- * The sidebar services are deliberately NOT in the cordis `inject` list, and must
- * never be added to it: cordis has no optional-dependency form, so an injected
- * service that a host does not provide parks this plugin's fiber — and a parked
- * fiber fails the ENTIRE web boot rather than skipping this plugin. They are
- * probed with `ctx.get` instead. On a DSH without the native sidebar the tabs are
- * simply not registered; everything else (the selection popover and
- * 「添加到对话」) still works, because neither of those needs a sidebar.
+ * The sidebar and slot services are deliberately NOT in the cordis `inject` list,
+ * and must never be added to it: cordis has no optional-dependency form, so an
+ * injected service that a host does not provide parks this plugin's fiber — and a
+ * parked fiber fails the ENTIRE web boot rather than skipping this plugin. They
+ * are probed with `ctx.get` instead.
  */
-import { createRoot, type Root } from 'react-dom/client'
 import type { Context } from '../context-types.ts'
 import { AskPanel } from './AskPanel.tsx'
 import { HistoryPanel } from './HistoryPanel.tsx'
-import { SelectionPopover } from './SelectionPopover.tsx'
-import { createSelectionController } from './selection.ts'
+import { createSelectionAskAction } from './SelectionAskAction.tsx'
+import { installSelectionAction } from './selection-slot.ts'
 import { attachLocale, en, LOCALE_NS, t, zh } from './locales.ts'
 import { iconOf } from './host-primitives.ts'
-import { insertQuoteIntoComposerDeferred } from './draft-insert.ts'
 import { createSidebarqaStore, type SidebarqaStore } from './store.ts'
 import { resolveCurrentSessionId } from './current-session.ts'
 import type { PendingQuote } from './store.ts'
@@ -43,8 +39,8 @@ import { installSidebarTabs, type SidebarTab } from './sidebar-native.ts'
  * own cordis service, so BOTH names must be injected before `ctx.remote.session`
  * may be touched.
  *
- * The sidebar services are NOT here — `sidebarRightTabs`, `sidebarRight`, `slots`
- * — and neither are `locale`, `conversation`, `uiWorkspace` or `webRuntime`. Every
+ * The sidebar and slot services are NOT here — `sidebarRightTabs`, `sidebarRight`,
+ * `slots` — and neither are `locale`, `uiWorkspace` or `webRuntime`. Every
  * one of them is probed with `ctx.get` instead: cordis has no optional dependency,
  * and an injected service a host does not provide leaves the fiber PENDING, which
  * fails the whole web boot rather than skipping this plugin. See the module doc.
@@ -113,15 +109,8 @@ export function apply(ctx: Context): void {
   // plugin never ran" from "the plugin ran and registered nothing".
   console.info('[dsh-sidebar-qa] applied')
 
-  // One store and one selection controller per activation (no module-level
-  // singletons — the official createXXX factory rule).
+  // One store per activation (no module-level singletons — the official createXXX factory rule).
   const store = createSidebarqaStore()
-  // The controller reads the CURRENT session id at capture time through the same
-  // rule the rest of the plugin uses (see `current-session.ts`: the session the
-  // main pane retains — NOT a `current` field, which does not exist).
-  const selectionController = createSelectionController(
-    () => resolveCurrentSessionId(ctx.sessions.list.getSnapshot()) ?? '',
-  )
 
   // ── DSH language ──────────────────────────────────────────────────────────
   // The locale service is OPTIONAL (mirror of the host half's `settings`
@@ -168,39 +157,11 @@ export function apply(ctx: Context): void {
     sidebar.openAsk({ sessionId }, { quote: quote.text, messageId: quote.messageId, role: quote.role })
   }
 
-  // Capture a selection → append it as a `>` blockquote to the CURRENT
-  // session's MAIN composer and focus it, caret at the end. Deliberately does
-  // NOT open (or expand) the sidebar — this is the lightweight sibling of 追问.
-  // Returns false when the composer could not be reached, so the popover keeps
-  // the selection and 提问 stays one click away.
-  //
-  // It runs DEFERRED because the session FEED may not have named a current session
-  // yet, and because `uiWorkspace.openSession` refuses an id the controller cannot
-  // resolve — both of which the next frame can cure.
-  const onAddToConversation = (quote: PendingQuote, sessionId: string): boolean => {
-    insertQuoteIntoComposerDeferred(ctx, sessionId, quote.text)
-    return true
-  }
-
-  // The floating 「添加到对话」/「提问」 bar (own body host root, fixed-position).
-  ctx.effect(() => {
-    const host = document.createElement('div')
-    host.setAttribute('data-dsh-sidebar-qa', '')
-    document.body.appendChild(host)
-    const root: Root = createRoot(host)
-    root.render(
-      <SelectionPopover
-        controller={selectionController}
-        onAsk={onAsk}
-        onAddToConversation={onAddToConversation}
-      />,
-    )
-    return () => {
-      root.unmount()
-      host.remove()
-    }
-  }, 'dsh-sidebar-qa: selection popover mount')
-
-  // Release the selection listeners on disposal.
-  ctx.effect(() => () => { selectionController.dispose() }, 'dsh-sidebar-qa: selection listeners')
+  // Inject the 「提问」 action into DSH's official `conversation.chat.selection-actions`
+  // slot inside the 「引用文本」 floating pill.
+  const SelectionAsk = createSelectionAskAction(
+    onAsk,
+    () => resolveCurrentSessionId(ctx.sessions.list.getSnapshot()) ?? '',
+  )
+  installSelectionAction(ctx, { label: () => t('askPopoverButton'), component: SelectionAsk })
 }

@@ -736,58 +736,6 @@ export interface SidebarqaLocaleService {
   register(ns: string, locale: string, dict: Record<string, string>): () => void
 }
 
-/**
- * The per-session composer input face (`conversation.input.for(actx)`;
- * structural mirror of ui-conversation's `SessionInput`). Only the slices the
- * 「添加到对话」 button touches are restated.
- */
-export interface SidebarqaSessionInput {
-  /** Live input store. Only `draft` (the clipboard-text projection) is read. */
-  state: {
-    getSnapshot(): { draft: string }
-  }
-  /**
-   * Replace the WHOLE draft — the input machine's single public write path.
-   * `\n` splits paragraphs and the caret lands at the end, but a write whose
-   * cleaned text equals the current projection EARLY-RETURNS, so an identical
-   * write is a silent no-op that does not move the caret. No phase guard.
-   */
-  setDraft(text: string): void
-  /**
-   * Return the keyboard to the composer with the caret it last held.
-   *
-   * `setDraft` never focuses, so every insert ends with this. Upstream implements
-   * it as exactly the two calls `draft-insert.ts` used to hand-roll
-   * (`ui-conversation/src/client/input/facade.ts:460-463`): a `preventScroll` DOM
-   * focus, then Lexical's own, which restores its stored selection instead of
-   * dropping the caret at the start.
-   */
-  focus(): void
-  /**
-   * The shell-owned Lexical editor.
-   *
-   * NOT on ui-conversation's frozen `SessionInput` interface — it is a public
-   * readonly field of the runtime shell only — so it is OPTIONAL here and every
-   * read is guarded. Kept as a fallback for an upstream that exposes the shell
-   * field but not {@link focus}.
-   */
-  editor?: {
-    getRootElement(): HTMLElement | null
-    focus(onDone?: () => void): void
-  }
-}
-
-/**
- * The `conversation` cordis service published by DSH's ui-conversation
- * (structural mirror of `IConversation`; only the input resolver is needed).
- */
-export interface SidebarqaConversationService {
-  input: {
-    /** Resolve the composer facade for one session-scope ctx (`sessions.scope`). */
-    for(actx: Context): SidebarqaSessionInput
-  }
-}
-
 // ────────────────────────────────────────────────────────────────────────────
 // DSH right sidebar (ui-sidebar-right)
 //
@@ -803,7 +751,7 @@ export interface SidebarqaConversationService {
 // `@deepseek-ai/dsh-client-ui-sidebar-right/client` (client-bundle purity gate):
 // its `/client` export carries runtime code, and DSH policy forbids a feature
 // plugin from requesting another feature plugin's values. The services are reached
-// through `ctx.get()` exactly like `conversation`.
+// through `ctx.get()`.
 // ────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -1112,7 +1060,7 @@ declare module 'cordis' {
      * DSH's workspace service, the owner of "which session is on screen".
      *
      * Client side only, and OPTIONAL: read with `ctx.get('uiWorkspace')` and guard
-     * the result, like `conversation` and the sidebar services. Everything that
+     * the result, like the sidebar services. Everything that
      * needs a session made visible degrades to "leave the current session alone"
      * without it — which is strictly better than parking the fiber, because a parked
      * fiber fails the entire web boot.
@@ -1137,23 +1085,11 @@ declare module 'cordis' {
      */
     locale: SidebarqaLocaleService
     /**
-     * DSH's ui-conversation service (`@deepseek-ai/dsh-client-ui-conversation`),
-     * the owner of the main chat composer. Client side only, and OPTIONAL in
-     * the same sense as `locale`: it is NOT in this plugin's cordis `inject`
-     * list, it is read with the inject-free `ctx.get('conversation')` (a value
-     * import would trip the client-bundle purity gate), and every consumer
-     * guards the `undefined`. Declaring it here is what lets `ctx.get` return
-     * the typed face instead of `any` — cordis types `get` as
-     * `<K extends string & keyof this>(name: K) => this[K] | undefined`.
-     * See `src/client/draft-insert.ts`.
-     */
-    conversation: SidebarqaConversationService
-    /**
-     * DSH's right-sidebar slot registry (`@deepseek-ai/dsh-client-ui-slots`, a
+     * DSH's slot registry (`@deepseek-ai/dsh-client-ui-slots`, a
      * PLATFORM_MODULES seed word). Client side only; a deployment that ships
-     * DSH's own sidebar always has it. Read with `ctx.get('slots')` rather than
-     * listed in `inject`, because the sidebar is an optional surface. Declaring
-     * it here is what lets `ctx.get` return the typed face instead of `any`.
+     * DSH's own sidebar or selection pill always has it. Read with `ctx.get('slots')`
+     * rather than listed in `inject`. Declaring it here is what lets `ctx.get`
+     * return the typed face instead of `any`.
      */
     slots: SidebarqaSlotsService
     /**
@@ -1163,8 +1099,7 @@ declare module 'cordis' {
      * that package, so it is read with `ctx.get()` and NEVER injected: an
      * injected service with no implementation parks this plugin's fiber, and
      * `boot-client.ts` fails the entire web boot on a parked fiber instead of
-     * degrading. A host without it still gets the selection popover and
-     * 「添加到对话」. See `src/client/sidebar-native.ts`.
+     * degrading. See `src/client/sidebar-native.ts`.
      */
     sidebarRightTabs: SidebarqaSidebarRightTabsService
     /**
