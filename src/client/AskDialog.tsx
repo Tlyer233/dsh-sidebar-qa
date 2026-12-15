@@ -1,24 +1,46 @@
 /**
- * Floating Q&A dialog rendered in DSH's frame-wide `shell.overlay` layer.
+ * Compact, draggable, resizable floating Q&A window rendered in DSH's
+ * frame-wide `shell.overlay` layer.
  *
- * Replaces the old right-sidebar drawer tabs (`追问` / `追问记录`) with a
- * floating dialog centered over the current conversation page. Reuses `AskPanel`
- * (and `HistoryPanel` behind an in-dialog toggle) wrapped in `PanelBoundary` via
- * `containPanel`.
+ * Layout:
+ * - Non-blocking floating card (`pointer-events: none` wrapper, `auto` card)
+ *   so the user can still scroll/read/select text in the main conversation.
+ * - Draggable compact titlebar with a left-sidebar toggle for 「追问记录」.
+ * - Collapsible left history rail + main Q&A pane wrapped in `PanelBoundary`.
+ * - 8 edge/corner resize handles with persisted size/position & sidebar state.
  */
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
   useSyncExternalStore,
   type ComponentType,
-  type MouseEvent,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
+import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Context } from '../context-types.ts'
 import { AskPanel } from './AskPanel.tsx'
 import { HistoryPanel } from './HistoryPanel.tsx'
 import { resolveCurrentSessionId } from './current-session.ts'
+import {
+  adjustRectForSidebar,
+  clampDialogRect,
+  defaultDialogRect,
+  loadDialogRect,
+  loadHistorySidebarOpen,
+  MIN_HEIGHT,
+  minDialogWidth,
+  moveDialogRect,
+  resizeDialogRect,
+  saveDialogRect,
+  saveHistorySidebarOpen,
+  type DialogRect,
+  type ResizeDirection,
+  type ViewportSize,
+} from './dialog-geometry.ts'
 import { iconOf } from './host-primitives.ts'
 import { t } from './locales.ts'
 import { containPanel } from './panel-boundary.tsx'
@@ -28,15 +50,29 @@ import type { SidebarqaStore } from './store.ts'
 import { useLocaleRevision } from './use-locale.ts'
 import css from './ask-dialog.module.css'
 
-const QuestionGlyph = iconOf('IconQuestionOutline', 16)
-const CloseGlyph = iconOf('IconCloseOutline', 16)
-const HistoryGlyph = iconOf('IconQueueOutline', 14)
+const QuestionGlyph = iconOf('IconQuestionOutline', 14)
+const CloseGlyph = iconOf('IconCloseOutline', 14)
+const HostSidebarGlyph = iconOf('IconPanelLeftOutline', 14)
 
 export interface AskOverlaySlotProps {
   readonly useDocumentPortal?: () => ComponentType<{ readonly children?: ReactNode }>
 }
 
-type DialogMode = 'ask' | 'history'
+const RESIZE_HANDLES: readonly { dir: ResizeDirection; className: string }[] = [
+  { dir: 'n', className: css.edgeN ?? '' },
+  { dir: 's', className: css.edgeS ?? '' },
+  { dir: 'e', className: css.edgeE ?? '' },
+  { dir: 'w', className: css.edgeW ?? '' },
+  { dir: 'nw', className: css.cornerNW ?? '' },
+  { dir: 'ne', className: css.cornerNE ?? '' },
+  { dir: 'sw', className: css.cornerSW ?? '' },
+  { dir: 'se', className: css.cornerSE ?? '' },
+]
+
+function currentViewport(): ViewportSize {
+  if (typeof window === 'undefined') return { width: 1280, height: 800 }
+  return { width: window.innerWidth, height: window.innerHeight }
+}
 
 /** Resolve a readable conversation title for the dialog header chip. */
 function sessionTitleOf(ctx: Context, sessionId: string): string {
@@ -49,6 +85,24 @@ function sessionTitleOf(ctx: Context, sessionId: string): string {
 function hasExpandedPopup(card: HTMLElement | null): boolean {
   if (card === null) return false
   return card.querySelector('[aria-expanded="true"]') !== null
+}
+
+function SidebarToggleIcon(): ReactNode {
+  if (HostSidebarGlyph !== undefined) return <Glyph icon={HostSidebarGlyph} />
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" strokeWidth="1.35" />
+      <path d="M6.2 2.5V13.5" stroke="currentColor" strokeWidth="1.35" />
+    </svg>
+  )
+}
+
+function CollapseChevronIcon(): ReactNode {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M9.5 4L5.5 8L9.5 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
 }
 
 /**
@@ -70,12 +124,34 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
     const activeMain = resolveCurrentSessionId(sessionList) ?? null
     const prevActiveMainRef = useRef<string | null>(activeMain)
     const cardRef = useRef<HTMLDivElement | null>(null)
-    const [mode, setMode] = useState<DialogMode>('ask')
 
-    // Every fresh open (e.g. clicking 提问 in header or selection popover) starts on the Q&A view.
+    const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => loadHistorySidebarOpen())
+    const [rect, setRect] = useState<DialogRect>(() => loadDialogRect(currentViewport(), loadHistorySidebarOpen()))
+    const [interacting, setInteracting] = useState(false)
+    const [activeChildId, setActiveChildId] = useState<string | null>(null)
+
+    const rectRef = useRef(rect)
+    rectRef.current = rect
+    const sidebarOpenRef = useRef(sidebarOpen)
+    sidebarOpenRef.current = sidebarOpen
+
+    // Re-clamp persisted geometry cleanly on open and window resize.
     useEffect(() => {
-      if (open) setMode('ask')
-    }, [open, revision])
+      if (!open) return
+      const clampNow = (): void => {
+        setRect((prev) => {
+          const next = clampDialogRect(prev, currentViewport(), minDialogWidth(sidebarOpenRef.current), MIN_HEIGHT)
+          if (next.x === prev.x && next.y === prev.y && next.width === prev.width && next.height === prev.height) {
+            return prev
+          }
+          saveDialogRect(next)
+          return next
+        })
+      }
+      clampNow()
+      window.addEventListener('resize', clampNow)
+      return () => { window.removeEventListener('resize', clampNow) }
+    }, [open])
 
     // Auto-close if the user navigates to another main conversation in the left sidebar.
     useEffect(() => {
@@ -87,12 +163,16 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
       }
     }, [activeMain, open, sessionId])
 
-    // Close on Escape when no inner dropdown menu handled it first.
+    // Close on Escape when focus is inside the dialog (or no inner dropdown handled it).
     useEffect(() => {
       if (!open) return
       const onKeyDown = (event: KeyboardEvent): void => {
         if (event.key !== 'Escape') return
         if (event.defaultPrevented || hasExpandedPopup(cardRef.current)) return
+        const active = document.activeElement
+        if (cardRef.current !== null && active !== null && active !== document.body && !cardRef.current.contains(active)) {
+          return
+        }
         event.preventDefault()
         event.stopPropagation()
         store.closeAskDialog()
@@ -100,6 +180,69 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
       window.addEventListener('keydown', onKeyDown)
       return () => { window.removeEventListener('keydown', onKeyDown) }
     }, [open])
+
+    const toggleSidebar = useCallback((): void => {
+      setSidebarOpen((prevOpen) => {
+        const nextOpen = !prevOpen
+        saveHistorySidebarOpen(nextOpen)
+        setRect((prevRect) => {
+          const nextRect = adjustRectForSidebar(prevRect, nextOpen, currentViewport())
+          saveDialogRect(nextRect)
+          return nextRect
+        })
+        return nextOpen
+      })
+    }, [])
+
+    const startPointerTrack = useCallback((
+      onMoveDelta: (dx: number, dy: number, viewport: ViewportSize) => DialogRect,
+      event: ReactPointerEvent<HTMLElement>,
+    ): void => {
+      if (event.button !== 0) return
+      event.preventDefault()
+      const startX = event.clientX
+      const startY = event.clientY
+      setInteracting(true)
+
+      const onMove = (moveEvent: PointerEvent): void => {
+        const next = onMoveDelta(moveEvent.clientX - startX, moveEvent.clientY - startY, currentViewport())
+        rectRef.current = next
+        setRect(next)
+      }
+      const onEnd = (): void => {
+        setInteracting(false)
+        saveDialogRect(rectRef.current)
+        document.removeEventListener('pointermove', onMove)
+        window.removeEventListener('pointerup', onEnd)
+        window.removeEventListener('pointercancel', onEnd)
+      }
+      document.addEventListener('pointermove', onMove)
+      window.addEventListener('pointerup', onEnd)
+      window.addEventListener('pointercancel', onEnd)
+    }, [])
+
+    const onHeaderPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>): void => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('button, input, textarea, a, [data-no-drag="true"]') !== null) return
+      const startRect = rectRef.current
+      const minW = minDialogWidth(sidebarOpenRef.current)
+      startPointerTrack((dx, dy, vp) => moveDialogRect(startRect, dx, dy, vp, minW, MIN_HEIGHT), event)
+    }, [startPointerTrack])
+
+    const onHeaderDoubleClick = useCallback((event: { target: EventTarget | null }): void => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('button, input, textarea, a, [data-no-drag="true"]') !== null) return
+      const next = defaultDialogRect(currentViewport(), sidebarOpenRef.current)
+      setRect(next)
+      saveDialogRect(next)
+    }, [])
+
+    const onResizePointerDown = useCallback((dir: ResizeDirection, event: ReactPointerEvent<HTMLDivElement>): void => {
+      event.stopPropagation()
+      const startRect = rectRef.current
+      const minW = minDialogWidth(sidebarOpenRef.current)
+      startPointerTrack((dx, dy, vp) => resizeDialogRect(startRect, dir, dx, dy, vp, minW, MIN_HEIGHT), event)
+    }, [startPointerTrack])
 
     if (!open || sessionId === null) return null
 
@@ -116,49 +259,80 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
         showSessionFirst(ctx, store.rootOf(selectedId))
         store.openAskDialog(parent, selectedId)
       }
-      setMode('ask')
     }
 
-    const body = mode === 'ask'
-      ? containPanel(sessionId, AskPanel, {
-          ctx,
-          scope: { sessionId },
-          tab: { id: 'dsh-sidebar-qa:dialog' },
-          visible: true,
-          store,
-          requestedChildId: childSessionId,
-          dialogRevision: revision,
-        })
-      : containPanel(`${sessionId}:history`, HistoryPanel, {
+    const askBody = containPanel(sessionId, AskPanel, {
+      ctx,
+      scope: { sessionId },
+      tab: { id: 'dsh-sidebar-qa:dialog' },
+      visible: true,
+      store,
+      requestedChildId: childSessionId,
+      dialogRevision: revision,
+      onActiveSessionChange: setActiveChildId,
+    })
+
+    const historyBody = sidebarOpen
+      ? containPanel(`${sessionId}:history`, HistoryPanel, {
           ctx,
           scope: { sessionId },
           tab: { id: 'dsh-sidebar-qa:history' },
           visible: true,
           store,
           onSelectSession: handleSelectHistorySession,
+          activeSessionId: activeChildId ?? sessionId,
+          compact: true,
         })
+      : null
 
-    const onBackdropMouseDown = (event: MouseEvent<HTMLDivElement>): void => {
-      if (event.target === event.currentTarget) {
-        store.closeAskDialog()
-      }
+    const cardStyle: CSSProperties = {
+      left: `${String(rect.x)}px`,
+      top: `${String(rect.y)}px`,
+      width: `${String(rect.width)}px`,
+      height: `${String(rect.height)}px`,
     }
 
+    const toggleLabel = sidebarOpen ? t('dialogCollapseHistory') : t('dialogExpandHistory')
+
     const overlay = (
-      <div
-        className={css.backdrop}
-        role="presentation"
-        onMouseDown={onBackdropMouseDown}
-      >
+      <div className={css.overlayLayer} role="presentation">
         <div
           ref={cardRef}
           className={css.card}
+          style={cardStyle}
+          tabIndex={-1}
           role="dialog"
-          aria-modal="true"
+          aria-modal="false"
           aria-label={dialogLabel}
+          data-interacting={interacting ? 'true' : 'false'}
         >
-          <div className={css.header}>
+          {RESIZE_HANDLES.map(handle => (
+            <div
+              key={handle.dir}
+              className={handle.className}
+              data-resize-dir={handle.dir}
+              aria-hidden="true"
+              onPointerDown={(event) => { onResizePointerDown(handle.dir, event) }}
+            />
+          ))}
+          <div
+            className={css.header}
+            onPointerDown={onHeaderPointerDown}
+            onDoubleClick={onHeaderDoubleClick}
+          >
             <div className={css.headerTitle}>
+              <Tooltip label={toggleLabel} side="bottom" delayMs={300}>
+                <button
+                  type="button"
+                  data-no-drag="true"
+                  className={sidebarOpen ? `${css.iconBtn} ${css.iconBtnActive}` : css.iconBtn}
+                  aria-label={toggleLabel}
+                  aria-expanded={sidebarOpen}
+                  onClick={toggleSidebar}
+                >
+                  <SidebarToggleIcon />
+                </button>
+              </Tooltip>
               <Glyph icon={QuestionGlyph} className={css.headerIcon} />
               <span className={css.headerName}>{dialogLabel}</span>
               {sessionTitle !== '' && (
@@ -171,15 +345,8 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
             <div className={css.headerActions}>
               <button
                 type="button"
-                className={mode === 'history' ? `${css.modeBtn} ${css.modeBtnActive}` : css.modeBtn}
-                onClick={() => { setMode(prev => (prev === 'ask' ? 'history' : 'ask')) }}
-              >
-                <Glyph icon={HistoryGlyph} className={css.modeIcon} />
-                <span>{mode === 'history' ? t('dialogBackToAsk') : t('dialogHistory')}</span>
-              </button>
-              <button
-                type="button"
-                className={css.closeBtn}
+                data-no-drag="true"
+                className={css.iconBtn}
                 aria-label={t('dialogClose')}
                 title={t('dialogClose')}
                 onClick={() => { store.closeAskDialog() }}
@@ -188,9 +355,31 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
               </button>
             </div>
           </div>
-          <div className={css.body}>
-            {body}
+          <div className={css.bodySplit}>
+            {sidebarOpen && (
+              <aside className={css.historyRail} aria-label={t('dialogHistory')}>
+                <div className={css.railHeader}>
+                  <span className={css.railTitle}>{t('dialogHistory')}</span>
+                  <button
+                    type="button"
+                    className={css.railCollapseBtn}
+                    aria-label={t('dialogCollapseHistory')}
+                    title={t('dialogCollapseHistory')}
+                    onClick={toggleSidebar}
+                  >
+                    <CollapseChevronIcon />
+                  </button>
+                </div>
+                <div className={css.railBody}>
+                  {historyBody}
+                </div>
+              </aside>
+            )}
+            <div className={css.askPane}>
+              {askBody}
+            </div>
           </div>
+          <div className={css.resizeGrip} aria-hidden="true" />
         </div>
       </div>
     )

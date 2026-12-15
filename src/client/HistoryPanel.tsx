@@ -38,12 +38,26 @@ interface HistoryPanelProps extends Omit<SidebarqaTabComponentProps, 'store'> {
   store: SidebarqaStore
   /** Optional click handler when hosted inside the floating Q&A dialog. */
   onSelectSession?: (sessionId: string) => void
+  /** Currently viewed follow-up or root session id (highlighted in sidebar). */
+  activeSessionId?: string | null
+  /** Render compact layout for the collapsible dialog sidebar. */
+  compact?: boolean
 }
 
 /** How often the relative-time labels refresh while the tab is visible. */
 const NOW_TICK_MS = 60_000
 
-export function HistoryPanel({ ctx, store, scope, visible, sidebar, tab, onSelectSession }: HistoryPanelProps) {
+export function HistoryPanel({
+  ctx,
+  store,
+  scope,
+  visible,
+  sidebar,
+  tab,
+  onSelectSession,
+  activeSessionId = null,
+  compact = false,
+}: HistoryPanelProps) {
   // Follow the DSH language: t() reads at call time, so this single root
   // re-render re-localizes the whole tree (keep it free of React.memo). The
   // returned revision is unused here — subscribing IS the point.
@@ -104,10 +118,11 @@ export function HistoryPanel({ ctx, store, scope, visible, sidebar, tab, onSelec
   const archivedIds = new Set(workspaceList.archivedSessionIds)
 
   const roots = rootsOf(parentToChildren)
+  const rootClass = compact ? `${css.root} ${css.rootCompact}` : css.root
 
   if (roots.length === 0) {
     return (
-      <div className={css.root}>
+      <div className={rootClass}>
         <div className={css.empty}>
           {currentWorkspace === undefined ? t('histEmptyAll') : t('histEmptyWorkspace')}
         </div>
@@ -116,7 +131,7 @@ export function HistoryPanel({ ctx, store, scope, visible, sidebar, tab, onSelec
   }
 
   return (
-    <div className={css.root} role="tree" aria-label={t('histTabTitle')}>
+    <div className={rootClass} role="tree" aria-label={t('histTabTitle')}>
       {currentWorkspace !== undefined && (
         <div className={css.workspaceLabel}>{t('histWorkspace', { name: currentWorkspace.title || currentWorkspace.workspaceId })}</div>
       )}
@@ -131,6 +146,7 @@ export function HistoryPanel({ ctx, store, scope, visible, sidebar, tab, onSelec
           now={now}
           parentToChildren={parentToChildren}
           archivedIds={archivedIds}
+          activeSessionId={activeSessionId}
           openHistory={openHistory}
         />
       ))}
@@ -148,14 +164,10 @@ function TreeNode(props: {
   now: number
   parentToChildren: Record<string, string[]>
   archivedIds: ReadonlySet<string>
-  /**
-   * Land (or focus) this plugin's history tab in the target session's sidebar.
-   * Threaded down from the panel because the backend is only reachable through
-   * the occurrence the panel holds.
-   */
+  activeSessionId: string | null
   openHistory: (sessionId: string) => void
 }) {
-  const { ctx, id, depth, store, sessionList, now, parentToChildren, archivedIds, openHistory } = props
+  const { ctx, id, depth, store, sessionList, now, parentToChildren, archivedIds, activeSessionId, openHistory } = props
   const children = parentToChildren[id] ?? []
   const isRoot = depth === 0
   const hasChildren = children.length > 0
@@ -166,6 +178,7 @@ function TreeNode(props: {
   // offer a "移除" entry that prunes the whole subtree from the mapping.
   const status = sessionStatus(id, sessionList.byId, archivedIds)
   const stale = status !== 'live'
+  const selected = !stale && activeSessionId === id
 
   // The row's recent-activity time: the newest `updatedAt` across the whole
   // subtree (a conversation group's "最近访问"), formatted like the left panel.
@@ -178,8 +191,13 @@ function TreeNode(props: {
         role="treeitem"
         aria-level={depth + 1}
         aria-expanded={hasChildren ? !collapsed : undefined}
+        aria-selected={selected || undefined}
         aria-disabled={stale || undefined}
-        className={`${isRoot ? css.mainRow : css.sideRow}${stale ? ` ${css.stale}` : ''}`}
+        className={[
+          isRoot ? css.mainRow : css.sideRow,
+          stale ? css.stale : '',
+          selected ? css.rowSelected : '',
+        ].filter(Boolean).join(' ')}
       >
         <button
           type="button"
@@ -241,6 +259,7 @@ function TreeNode(props: {
               now={now}
               parentToChildren={parentToChildren}
               archivedIds={archivedIds}
+              activeSessionId={activeSessionId}
               openHistory={openHistory}
             />
           ))}

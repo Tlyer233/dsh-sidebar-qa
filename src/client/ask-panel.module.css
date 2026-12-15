@@ -16,8 +16,8 @@
 .switcher {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px 10px;
+  gap: 4px;
+  padding: 5px 8px;
   border-bottom: 1px solid var(--dsw-alias-border-l2);
 }
 
@@ -26,11 +26,11 @@
   border: 1px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  padding: 3px 8px;
+  font-size: 11.5px;
+  padding: 2px 7px;
   border-radius: 999px;
   cursor: pointer;
-  max-width: 180px;
+  max-width: 150px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -76,8 +76,8 @@
   border: 1px dashed var(--dsw-alias-border-l3);
   background: transparent;
   color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  padding: 3px 8px;
+  font-size: 11.5px;
+  padding: 2px 7px;
   border-radius: 999px;
   cursor: pointer;
 }
@@ -86,13 +86,13 @@
 .body {
   flex: 1;
   overflow-y: auto;
-  padding: 12px 10px;
+  padding: 8px 10px;
 }
 
 .transcript {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 
 /* Fork-seed boundary: sits above the child's own first message (quote +
@@ -160,8 +160,10 @@
 .questionText {
   background: var(--dsw-alias-button-info-fill);
   color: #fff;
-  border-radius: 12px 12px 2px 12px;
-  padding: 8px 12px;
+  border-radius: 10px 10px 2px 10px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -170,8 +172,8 @@
 .assistantMarkdown {
   max-width: 100%;
   color: var(--dsw-alias-label-primary);
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 12.5px;
+  line-height: 1.5;
   word-break: break-word;
 }
 
@@ -192,9 +194,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 5px 10px;
+  padding: 3px 8px;
   background: var(--dsw-alias-bg-layer-3);
-  font-size: 12px;
+  font-size: 11px;
   color: var(--dsw-alias-label-tertiary);
 }
 
@@ -202,7 +204,7 @@
   border: none;
   background: none;
   padding: 0;
-  font-size: 12px;
+  font-size: 11px;
   color: var(--dsw-alias-label-tertiary);
   cursor: pointer;
 }
@@ -212,10 +214,12 @@
 }
 
 .quoteChipText {
-  padding: 8px 10px;
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 160px;
+  max-height: 88px;
   overflow-y: auto;
 }
 
@@ -241,18 +245,18 @@
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 6px;
   /* Width comes from the flex column's stretch (minus these margins) — a
-     `width: 100%` here would ADD the 10px margins on top and push the card
+     `width: 100%` here would ADD the margins on top and push the card
      past the panel edge (the right side would be clipped off-screen). */
-  margin: 0 10px 10px;
-  padding-top: 10px;
+  margin: 0 8px 8px;
+  padding-top: 6px;
   border: 1px solid var(--dsw-alias-border-l2-darkmode-thin);
-  border-radius: 22px;
+  border-radius: 16px;
   background: var(--dsw-specific-input-major);
   box-shadow: var(--dsw-shadow-lv2);
-  font-size: 16px;
-  line-height: 24px;
+  font-size: 13px;
+  line-height: 1.45;
 }
 
 /* The draft textarea: transparent inside the card (the surface is the
@@ -260,16 +264,18 @@
 .input {
   box-sizing: border-box;
   width: 100%;
-  min-height: 40px;
-  max-height: 160px;
+  min-height: 32px;
+  max-height: 120px;
   resize: vertical;
   border: none;
   outline: none;
   background: transparent;
   color: var(--dsw-alias-label-primary);
   caret-color: var(--dsw-alias-state-business-primary);
-  padding: 4px 12px 0 16px;
+  padding: 2px 10px 0 12px;
   font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
 }
 
 .input::placeholder {
@@ -281,8 +287,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 2px 8px 6px;
+  gap: 6px;
+  padding: 0 6px 5px;
   min-width: 0;
 }
 
@@ -294,31 +300,30 @@
 }
 
 .tools {
-  gap: 16px;
+  gap: 6px;
 }
 
 .trailing {
   flex: none;
-  gap: 12px;
+  gap: 6px;
 }
 
-/* Chip trigger (permission/model trigger chrome: 28px, rounded pill,
-   secondary 13/500 label, caption chevron). */
+/* Chip trigger chrome: compact 24px pill. */
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
-  max-width: 220px;
-  height: 28px;
-  padding: 0 4px 0 8px;
+  max-width: 170px;
+  height: 24px;
+  padding: 0 4px 0 6px;
   border: none;
   border-radius: 24px;
   outline: none;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 12px;
+  line-height: 18px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -390,15 +395,14 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: 34px;
-  height: 34px;
+  width: 28px;
+  height: 28px;
   border: none;
   border-radius: 999px;
   background: var(--dsw-alias-button-info-fill);
   color: #fff;
   cursor: pointer;
   transition: background-color 100ms ease;
-  transform: translateY(-2px);
 }
 
 .primary:hover:not(:disabled) {
@@ -419,12 +423,12 @@
 .modelMenu {
   position: absolute;
   right: 0;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + 6px);
   z-index: 20;
   display: flex;
   flex-direction: column;
-  width: min(240px, calc(100vw - 32px));
-  max-height: min(360px, calc(100vh - 96px));
+  width: min(228px, calc(100vw - 48px));
+  max-height: min(260px, calc(100vh - 120px));
   overflow: hidden;
   padding: 4px;
   border: 1px solid var(--dsw-alias-border-inverted);

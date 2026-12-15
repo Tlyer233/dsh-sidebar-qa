@@ -145,6 +145,8 @@ export const zh = {
   dialogClose: '关闭',
   dialogHistory: '追问记录',
   dialogBackToAsk: '返回追问',
+  dialogCollapseHistory: '收起追问记录',
+  dialogExpandHistory: '展开追问记录',
 }
 
 /** Every copy key (the `zh` key set is authoritative). */
@@ -254,6 +256,8 @@ export const en: Record<CopyKey, string> = {
   dialogClose: 'Close',
   dialogHistory: 'History',
   dialogBackToAsk: 'Back',
+  dialogCollapseHistory: 'Collapse history',
+  dialogExpandHistory: 'Expand history',
 }
 
 /** The slice of the DSH locale service this module reads (structural). */

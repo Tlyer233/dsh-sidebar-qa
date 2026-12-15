@@ -1,40 +1,39 @@
 /*
- * Floating dialog overlay rendered inside DSH's `shell.overlay` layer.
- * Uses DSH `--dsw-*` semantic surface and border tokens to adapt cleanly
- * across dark and light themes.
+ * Compact, draggable, resizable floating Q&A window rendered in DSH's
+ * `shell.overlay` layer. Non-blocking outer container so the underlying main
+ * conversation stays readable and interactive while the panel floats over it.
  */
-.backdrop {
+.overlayLayer {
   position: fixed;
   inset: 0;
   z-index: 950;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px 16px;
-  background: rgba(0, 0, 0, 0.42);
-  backdrop-filter: blur(4px);
-  pointer-events: auto;
+  pointer-events: none;
 }
 
 .card {
+  position: fixed;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: min(680px, calc(100vw - 32px));
-  height: min(680px, calc(100vh - 64px));
-  min-height: 360px;
+  pointer-events: auto;
   background: var(--dsw-alias-bg-base, var(--dsw-specific-menu, #1a1a1f));
   color: var(--dsw-alias-label-primary);
   border: 1px solid var(--dsw-alias-border-l2-darkmode-thin, var(--dsw-alias-border-l2));
-  border-radius: 16px;
-  box-shadow: var(--dsw-shadow-lv3, 0 20px 56px rgba(0, 0, 0, 0.42));
-  overflow: hidden;
-  animation: askDialogIn 140ms ease-out;
+  border-radius: 12px;
+  box-shadow: var(--dsw-shadow-lv3, 0 18px 48px rgba(0, 0, 0, 0.45));
+  outline: none;
+  overflow: visible;
+  animation: askDialogIn 120ms ease-out;
+}
+
+.card[data-interacting='true'] {
+  user-select: none;
 }
 
 @keyframes askDialogIn {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.985);
+    transform: translateY(4px) scale(0.99);
   }
   to {
     opacity: 1;
@@ -46,18 +45,25 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  min-height: 46px;
-  padding: 10px 14px;
+  gap: 8px;
+  min-height: 36px;
+  padding: 5px 8px;
+  border-radius: 11px 11px 0 0;
   border-bottom: 1px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-layer-2, transparent);
   flex: none;
+  cursor: grab;
+  touch-action: none;
+}
+
+.header:active {
+  cursor: grabbing;
 }
 
 .headerTitle {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
   flex: 1;
 }
@@ -68,21 +74,22 @@
 }
 
 .headerName {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
-  line-height: 20px;
+  line-height: 18px;
   color: var(--dsw-alias-label-primary);
   flex: none;
 }
 
 .headerSep {
   color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
   flex: none;
 }
 
 .headerSession {
   font-size: 12px;
-  line-height: 18px;
+  line-height: 16px;
   color: var(--dsw-alias-label-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -93,68 +100,212 @@
 .headerActions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex: none;
 }
 
-.modeBtn {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.modeBtn:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
-  color: var(--dsw-alias-label-primary);
-}
-
-.modeBtnActive {
-  border-color: var(--dsw-alias-state-business-primary);
-  color: var(--dsw-alias-state-business-primary);
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);
-}
-
-.modeIcon {
-  flex: none;
-}
-
-.closeBtn {
+.iconBtn {
   appearance: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: none;
-  border-radius: 8px;
+  border-radius: 6px;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
-  font-size: 18px;
+  font-size: 16px;
   line-height: 1;
   cursor: pointer;
 }
 
-.closeBtn:hover {
+.iconBtn:hover {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }
 
-.body {
+.iconBtnActive {
+  color: var(--dsw-alias-state-business-primary);
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent);
+}
+
+.bodySplit {
   display: flex;
-  flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow: visible;
+}
+
+/* Collapsible left sidebar holding 追问记录. */
+.historyRail {
+  display: flex;
+  flex-direction: column;
+  width: 172px;
+  min-width: 144px;
+  flex: none;
+  min-height: 0;
+  border-right: 1px solid var(--dsw-alias-border-l2);
+  border-bottom-left-radius: 11px;
+  background: var(--dsw-alias-bg-layer-2, rgba(255, 255, 255, 0.02));
+  overflow: hidden;
+}
+
+.railHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  height: 28px;
+  padding: 0 6px 0 8px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  flex: none;
+}
+
+.railTitle {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-tertiary);
+  letter-spacing: 0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.railCollapseBtn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+}
+
+.railCollapseBtn:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.railBody {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.askPane {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  border-bottom-right-radius: 11px;
+  overflow: visible;
+}
+
+/* 8-direction resize hit edges and corners around the card border. */
+.edgeN,
+.edgeS,
+.edgeE,
+.edgeW,
+.cornerNW,
+.cornerNE,
+.cornerSW,
+.cornerSE {
+  position: absolute;
+  z-index: 4;
+  touch-action: none;
+}
+
+.edgeN {
+  top: -3px;
+  left: 8px;
+  right: 8px;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.edgeS {
+  bottom: -3px;
+  left: 8px;
+  right: 8px;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.edgeE {
+  top: 8px;
+  bottom: 8px;
+  right: -3px;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.edgeW {
+  top: 8px;
+  bottom: 8px;
+  left: -3px;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.cornerNW {
+  top: -3px;
+  left: -3px;
+  width: 11px;
+  height: 11px;
+  cursor: nwse-resize;
+}
+
+.cornerNE {
+  top: -3px;
+  right: -3px;
+  width: 11px;
+  height: 11px;
+  cursor: nesw-resize;
+}
+
+.cornerSW {
+  bottom: -3px;
+  left: -3px;
+  width: 11px;
+  height: 11px;
+  cursor: nesw-resize;
+}
+
+.cornerSE {
+  bottom: -3px;
+  right: -3px;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+}
+
+/* Subtle bottom-right visual affordance showing the window is resizable. */
+.resizeGrip {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 8px;
+  height: 8px;
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0.45;
+  background: linear-gradient(
+    135deg,
+    transparent 45%,
+    var(--dsw-alias-label-tertiary) 45%,
+    var(--dsw-alias-label-tertiary) 55%,
+    transparent 55%,
+    transparent 75%,
+    var(--dsw-alias-label-tertiary) 75%,
+    var(--dsw-alias-label-tertiary) 85%,
+    transparent 85%
+  );
 }

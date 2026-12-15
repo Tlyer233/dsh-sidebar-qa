@@ -44,6 +44,8 @@ interface AskPanelProps extends Omit<SidebarqaTabComponentProps, 'store'> {
   requestedChildId?: string | null
   /** Monotonic open counter used to trigger requested child focus and input autofocus. */
   dialogRevision?: number
+  /** Notify the enclosing dialog whenever the active followed child changes. */
+  onActiveSessionChange?: (childSessionId: string | null) => void
 }
 
 type Phase = 'idle' | 'asking' | 'answering' | 'error'
@@ -63,7 +65,7 @@ interface LiveStream {
 const LIVE_ROW_SEQ = Number.MAX_SAFE_INTEGER
 
 export function AskPanel(props: AskPanelProps) {
-  const { ctx, scope, visible, store, sidebar, requestedChildId, dialogRevision } = props
+  const { ctx, scope, visible, store, sidebar, requestedChildId, dialogRevision, onActiveSessionChange } = props
   // Follow the DSH language: t() reads at call time, so this single root
   // re-render re-localizes the whole subtree (keep it free of React.memo).
   const localeRevision = useLocaleRevision()
@@ -161,6 +163,9 @@ export function AskPanel(props: AskPanelProps) {
   const staleStatus = activeAvailability !== null && !isFollowable(activeAvailability)
   // What the panel actually follows: the selected follow-up, unless it is stale.
   const following = staleStatus ? null : activeChildId
+  useEffect(() => {
+    onActiveSessionChange?.(following)
+  }, [following, onActiveSessionChange])
   const activeRunning = following !== null && sessionList.byId[following]?.running === true
   // The context meter binds to the session the ask is about: the active side
   // session when continuing, the parent when starting a new ask (the future
