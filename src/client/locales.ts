@@ -147,6 +147,13 @@ export const zh = {
   dialogBackToAsk: '返回追问',
   dialogCollapseHistory: '收起追问记录',
   dialogExpandHistory: '展开追问记录',
+  askThinking: '思考中…',
+  askThoughtTitle: '思考过程',
+  askToolRunning: '运行中',
+  askToolDone: '完成',
+  askToolError: '失败',
+  askToolArgs: '参数',
+  askToolResult: '输出',
 }
 
 /** Every copy key (the `zh` key set is authoritative). */
@@ -258,6 +265,13 @@ export const en: Record<CopyKey, string> = {
   dialogBackToAsk: 'Back',
   dialogCollapseHistory: 'Collapse history',
   dialogExpandHistory: 'Expand history',
+  askThinking: 'Thinking…',
+  askThoughtTitle: 'Thinking',
+  askToolRunning: 'Running',
+  askToolDone: 'Done',
+  askToolError: 'Error',
+  askToolArgs: 'Args',
+  askToolResult: 'Output',
 }
 
 /** The slice of the DSH locale service this module reads (structural). */

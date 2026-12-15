@@ -105,6 +105,14 @@ function CollapseChevronIcon(): ReactNode {
   )
 }
 
+function NewAskIcon(): ReactNode {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M8 3.25V12.75M3.25 8H12.75" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 /**
  * Bind `ctx` and `store` to the `shell.overlay` floating dialog component.
  */
@@ -129,6 +137,7 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
     const [rect, setRect] = useState<DialogRect>(() => loadDialogRect(currentViewport(), loadHistorySidebarOpen()))
     const [interacting, setInteracting] = useState(false)
     const [activeChildId, setActiveChildId] = useState<string | null>(null)
+    const [newAskRev, setNewAskRev] = useState(0)
 
     const rectRef = useRef(rect)
     rectRef.current = rect
@@ -269,6 +278,7 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
       store,
       requestedChildId: childSessionId,
       dialogRevision: revision,
+      newAskRevision: newAskRev,
       onActiveSessionChange: setActiveChildId,
     })
 
@@ -343,6 +353,20 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
               )}
             </div>
             <div className={css.headerActions}>
+              <Tooltip label={t('askNewAsk')} side="bottom" delayMs={300}>
+                <button
+                  type="button"
+                  data-no-drag="true"
+                  className={css.iconBtn}
+                  aria-label={t('askNewAsk')}
+                  onClick={() => {
+                    setNewAskRev(prev => prev + 1)
+                    store.openAskDialog(sessionId, null)
+                  }}
+                >
+                  <NewAskIcon />
+                </button>
+              </Tooltip>
               <button
                 type="button"
                 data-no-drag="true"

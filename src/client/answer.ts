@@ -40,8 +40,9 @@ export function textOfUserMessage(event: SidebarqaSessionEvent): string {
   return textOfContent(data.content)
 }
 
-/** Text blocks of one content array (shared by user/assistant messages). */
+/** Plain text blocks of one content array (shared by user/assistant/tool messages). */
 function textOfContent(content: unknown): string {
+  if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
   const parts: string[] = []
   for (const block of content) {
@@ -52,11 +53,103 @@ function textOfContent(content: unknown): string {
   return parts.join('\n')
 }
 
+/** Reasoning blocks of one assistant content array. */
+function reasoningOfContent(content: unknown): string {
+  if (!Array.isArray(content)) return ''
+  const parts: string[] = []
+  for (const block of content) {
+    if (block === null || typeof block !== 'object') continue
+    const record = block as { type?: unknown; text?: unknown }
+    if (record.type === 'reasoning' && typeof record.text === 'string' && record.text !== '') {
+      parts.push(record.text)
+    }
+  }
+  return parts.join('\n')
+}
+
+/** Tool call blocks of one assistant content array. */
+function toolCallsOfContent(content: unknown): TranscriptToolCall[] {
+  if (!Array.isArray(content)) return []
+  const calls: TranscriptToolCall[] = []
+  for (const block of content) {
+    if (block === null || typeof block !== 'object') continue
+    const record = block as { type?: unknown; id?: unknown; name?: unknown; arguments?: unknown }
+    if (record.type === 'tool-call' && typeof record.id === 'string' && typeof record.name === 'string') {
+      calls.push({
+        id: record.id,
+        name: record.name,
+        arguments: typeof record.arguments === 'string' ? record.arguments : '',
+        status: 'running',
+      })
+    }
+  }
+  return calls
+}
+
+/** Tool result text extracted from a `tool/result` event payload. */
+function resultOfToolEvent(data: Record<string, unknown>): {
+  callId: string
+  isError: boolean
+  result: string
+} | null {
+  const message = data.message as {
+    toolCallId?: unknown
+    source?: { callId?: unknown }
+    content?: unknown
+    isError?: unknown
+  } | undefined
+  if (message === undefined || message === null) return null
+  const callId = typeof message.toolCallId === 'string'
+    ? message.toolCallId
+    : typeof message.source?.callId === 'string'
+      ? message.source.callId
+      : ''
+  if (callId === '') return null
+  const isError = message.isError === true
+  let result = textOfContent(message.content)
+  if (result === '' && isError && data.error !== null && typeof data.error === 'object') {
+    const err = data.error as { reason?: unknown; code?: unknown; name?: unknown }
+    if (typeof err.reason === 'string' && err.reason !== '') result = err.reason
+    else if (typeof err.code === 'string' && err.code !== '') result = err.code
+    else if (typeof err.name === 'string' && err.name !== '') result = err.name
+  }
+  return { callId, isError, result }
+}
+
+/** Upsert one streamed tool call delta into an ordered mutable list. */
+function upsertLiveToolCall(
+  list: TranscriptToolCall[],
+  id: string,
+  name: string | undefined,
+  args: string,
+  replaceArgs = false,
+): void {
+  const existing = list.find(item => item.id === id)
+  if (existing !== undefined) {
+    if (name !== undefined && name !== '') existing.name = name
+    existing.arguments = replaceArgs ? args : existing.arguments + args
+    return
+  }
+  list.push({
+    id,
+    name: name !== undefined && name !== '' ? name : 'tool',
+    arguments: args,
+    status: 'running',
+  })
+}
+
 /** Answer text carried by one live `StreamChunk` (only text deltas count). */
 export function textOfStreamChunk(chunk: unknown): string {
   if (chunk === null || typeof chunk !== 'object') return ''
   const record = chunk as { type?: unknown; text?: unknown }
   return record.type === 'text-delta' && typeof record.text === 'string' ? record.text : ''
+}
+
+/** Reasoning text carried by one live `StreamChunk`. */
+export function reasoningOfStreamChunk(chunk: unknown): string {
+  if (chunk === null || typeof chunk !== 'object') return ''
+  const record = chunk as { type?: unknown; text?: unknown }
+  return record.type === 'reasoning-delta' && typeof record.text === 'string' ? record.text : ''
 }
 
 /**
@@ -79,35 +172,99 @@ export function failureOfStreamChunk(chunk: unknown): string | undefined {
   return reason.kind === 'aborted' ? 'aborted' : 'error'
 }
 
-/** One folded stream: its visible text and, for a failed attempt, the reason. */
+/** One tool invocation rendered inside an assistant step. */
+export interface TranscriptToolCall {
+  id: string
+  name: string
+  arguments: string
+  status: 'running' | 'done' | 'error'
+  result?: string
+}
+
+/** One folded stream: its visible text, reasoning, tool calls, and optional failure. */
 export interface FoldedStream {
   text: string
+  reasoning?: string
+  toolCalls?: TranscriptToolCall[]
   failure?: string
 }
 
 /**
  * Fold one compact assistant stream (`AssistantStreamRecord[]`) into visible
- * text + an optional failure. Records are the durable `assistant/attempt.stream`
- * shape: packed `text-chunks` runs, plus raw `chunk` records whose `finish`
- * carries the failure. Reasoning and tool-call records are deliberately ignored
- * here (the panel renders answer text; the whole turn is visible in the main
- * conversation).
+ * text + reasoning + tool calls + an optional failure.
  */
 export function foldAssistantStreamRecords(records: unknown): FoldedStream {
   if (!Array.isArray(records)) return { text: '' }
   let text = ''
+  let reasoning = ''
+  const toolCalls: TranscriptToolCall[] = []
   let failure: string | undefined
   for (const record of records) {
     if (record === null || typeof record !== 'object') continue
-    const item = record as { type?: unknown; texts?: unknown; chunk?: unknown }
+    const item = record as {
+      type?: unknown
+      texts?: unknown
+      id?: unknown
+      name?: unknown
+      args?: unknown
+      chunk?: unknown
+    }
     if (item.type === 'text-chunks' && Array.isArray(item.texts)) {
       text += item.texts.filter((part): part is string => typeof part === 'string').join('')
-    } else if (item.type === 'chunk') {
-      text += textOfStreamChunk(item.chunk)
-      failure ??= failureOfStreamChunk(item.chunk)
+    } else if (item.type === 'reasoning-chunks' && Array.isArray(item.texts)) {
+      reasoning += item.texts.filter((part): part is string => typeof part === 'string').join('')
+    } else if (item.type === 'tool-call-chunks' && typeof item.id === 'string') {
+      const args = Array.isArray(item.args)
+        ? item.args.filter((part): part is string => typeof part === 'string').join('')
+        : ''
+      upsertLiveToolCall(
+        toolCalls,
+        item.id,
+        typeof item.name === 'string' ? item.name : undefined,
+        args,
+      )
+    } else if (item.type === 'chunk' && item.chunk !== null && typeof item.chunk === 'object') {
+      const c = item.chunk as {
+        type?: unknown
+        id?: unknown
+        name?: unknown
+        argumentsDelta?: unknown
+        block?: unknown
+      }
+      text += textOfStreamChunk(c)
+      reasoning += reasoningOfStreamChunk(c)
+      if (c.type === 'tool-call-delta' && typeof c.id === 'string') {
+        upsertLiveToolCall(
+          toolCalls,
+          c.id,
+          typeof c.name === 'string' ? c.name : undefined,
+          typeof c.argumentsDelta === 'string' ? c.argumentsDelta : '',
+        )
+      } else if (c.type === 'block-end' && c.block !== null && typeof c.block === 'object') {
+        const blk = c.block as { type?: unknown; id?: unknown; name?: unknown; arguments?: unknown; text?: unknown }
+        if (blk.type === 'tool-call' && typeof blk.id === 'string') {
+          upsertLiveToolCall(
+            toolCalls,
+            blk.id,
+            typeof blk.name === 'string' ? blk.name : undefined,
+            typeof blk.arguments === 'string' ? blk.arguments : '',
+            true,
+          )
+        } else if (blk.type === 'text' && text === '' && typeof blk.text === 'string') {
+          text = blk.text
+        } else if (blk.type === 'reasoning' && reasoning === '' && typeof blk.text === 'string') {
+          reasoning = blk.text
+        }
+      }
+      failure ??= failureOfStreamChunk(c)
     }
   }
-  return failure === undefined ? { text } : { text, failure }
+  return {
+    text,
+    ...reasoning === '' ? {} : { reasoning },
+    ...toolCalls.length === 0 ? {} : { toolCalls },
+    ...failure === undefined ? {} : { failure },
+  }
 }
 
 /**
@@ -124,6 +281,8 @@ export function assistantAttemptOf(event: SidebarqaSessionEvent): FoldedStream {
 export interface TranscriptMessage {
   role: 'user' | 'assistant'
   text: string
+  reasoning?: string
+  toolCalls?: TranscriptToolCall[]
   /** Why the attempt failed; absent on a normal message. */
   failure?: string
 }
@@ -133,6 +292,15 @@ export interface TranscriptRow extends TranscriptMessage {
   seq: number
   /** True for the live (not yet durable) streaming row. */
   live?: boolean
+}
+
+/** In-flight assistant stream state held by AskPanel. */
+export interface LiveStreamState {
+  startedAfterSeq: number
+  text: string
+  reasoning?: string
+  toolCalls?: TranscriptToolCall[]
+  failure?: string
 }
 
 /**
@@ -163,20 +331,26 @@ export function hasSeedHistory(events: readonly SidebarqaHistoryEntry[]): boolea
  */
 export function transcriptOf(events: readonly SidebarqaHistoryEntry[]): TranscriptMessage[] {
   const rows = transcriptRowsOf(events)
-  return rows.map(({ role, text, failure }) => failure === undefined
-    ? { role, text }
-    : { role, text, failure })
+  return rows.map(({ role, text, reasoning, toolCalls, failure }) => ({
+    role,
+    text,
+    ...reasoning === undefined ? {} : { reasoning },
+    ...toolCalls === undefined ? {} : { toolCalls },
+    ...failure === undefined ? {} : { failure },
+  }))
 }
 
 /**
  * Like {@link transcriptOf}, but each row also carries the seq of its last
  * event: settled messages use their event seq, the legacy in-flight chunk
- * aggregate uses the last chunk's seq. The panel uses the seq to split inherited
- * (fork-seed) rows from the child's own rows and to anchor the initial view.
+ * aggregate uses the last chunk's seq. Also folds thinking/reasoning blocks
+ * and correlates `tool/call` + `tool/result` pairs by `callId`.
  */
 export function transcriptRowsOf(events: readonly SidebarqaHistoryEntry[]): TranscriptRow[] {
   const rows: TranscriptRow[] = []
+  const toolIndex = new Map<string, TranscriptToolCall>()
   let lastAssistantSeq = -1
+  let lastTurnEndSeq = -1
 
   for (const entry of events) {
     const event = entry.event
@@ -184,16 +358,80 @@ export function transcriptRowsOf(events: readonly SidebarqaHistoryEntry[]): Tran
       const text = textOfUserMessage(event)
       if (text !== '') rows.push({ role: 'user', text, seq: event.seq })
     } else if (event.type === 'assistant/message') {
-      const text = textOfAssistantMessage(event)
+      const content = (event.data as { message?: { content?: unknown } }).message?.content
+      const text = textOfContent(content)
+      const reasoning = reasoningOfContent(content)
+      const toolCalls = toolCallsOfContent(content)
+      for (const call of toolCalls) toolIndex.set(call.id, call)
       lastAssistantSeq = event.seq
-      if (text !== '') rows.push({ role: 'assistant', text, seq: event.seq })
+      if (text !== '' || reasoning !== '' || toolCalls.length > 0) {
+        rows.push({
+          role: 'assistant',
+          text,
+          seq: event.seq,
+          ...reasoning === '' ? {} : { reasoning },
+          ...toolCalls.length === 0 ? {} : { toolCalls },
+        })
+      }
+    } else if (event.type === 'tool/call') {
+      const data = event.data as { callId?: unknown; name?: unknown; arguments?: unknown }
+      if (typeof data.callId === 'string' && data.callId !== '') {
+        const existing = toolIndex.get(data.callId)
+        if (existing !== undefined) {
+          if (typeof data.name === 'string' && data.name !== '') existing.name = data.name
+          if (typeof data.arguments === 'string' && data.arguments !== '') existing.arguments = data.arguments
+        } else {
+          const call: TranscriptToolCall = {
+            id: data.callId,
+            name: typeof data.name === 'string' && data.name !== '' ? data.name : 'tool',
+            arguments: typeof data.arguments === 'string' ? data.arguments : '',
+            status: 'running',
+          }
+          toolIndex.set(call.id, call)
+          rows.push({ role: 'assistant', text: '', seq: event.seq, toolCalls: [call] })
+        }
+      }
+    } else if (event.type === 'tool/result') {
+      const parsed = resultOfToolEvent(event.data)
+      if (parsed !== null) {
+        const target = toolIndex.get(parsed.callId)
+        if (target !== undefined) {
+          target.status = parsed.isError ? 'error' : 'done'
+          if (parsed.result !== '') target.result = parsed.result
+        }
+      }
     } else if (event.type === 'assistant/attempt') {
-      const { text, failure } = assistantAttemptOf(event)
+      const { text, reasoning, toolCalls, failure } = assistantAttemptOf(event)
+      if (toolCalls !== undefined) {
+        for (const call of toolCalls) {
+          call.status = 'error'
+          toolIndex.set(call.id, call)
+        }
+      }
       lastAssistantSeq = event.seq
-      if (text !== '' || failure !== undefined) {
-        rows.push(failure === undefined
-          ? { role: 'assistant', text, seq: event.seq }
-          : { role: 'assistant', text, seq: event.seq, failure })
+      if (text !== '' || (reasoning ?? '') !== '' || (toolCalls?.length ?? 0) > 0 || failure !== undefined) {
+        rows.push({
+          role: 'assistant',
+          text,
+          seq: event.seq,
+          ...reasoning === undefined ? {} : { reasoning },
+          ...toolCalls === undefined ? {} : { toolCalls },
+          ...failure === undefined ? {} : { failure },
+        })
+      }
+    } else if (event.type === 'turn/end') {
+      lastTurnEndSeq = Math.max(lastTurnEndSeq, event.seq)
+    }
+  }
+
+  // If a turn already ended past a row whose tool call never saw a durable
+  // `tool/result` (e.g. cancelled mid-tool), do not leave it spinning forever.
+  if (lastTurnEndSeq >= 0) {
+    for (const row of rows) {
+      if (row.seq < lastTurnEndSeq && row.toolCalls !== undefined) {
+        for (const call of row.toolCalls) {
+          if (call.status === 'running') call.status = 'error'
+        }
       }
     }
   }
@@ -221,13 +459,17 @@ export function transcriptRowsOf(events: readonly SidebarqaHistoryEntry[]): Tran
  */
 export function liveStreamOf(
   baseline: SidebarqaAssistantStreamBaseline | undefined,
-): { startedAfterSeq: number; text: string; failure?: string } | null {
+): LiveStreamState | null {
   const attempt = baseline?.activeAttempt
   if (attempt === undefined) return null
   const folded = foldAssistantStreamRecords(attempt.stream)
-  return folded.failure === undefined
-    ? { startedAfterSeq: attempt.startedAfterSeq, text: folded.text }
-    : { startedAfterSeq: attempt.startedAfterSeq, text: folded.text, failure: folded.failure }
+  return {
+    startedAfterSeq: attempt.startedAfterSeq,
+    text: folded.text,
+    ...folded.reasoning === undefined ? {} : { reasoning: folded.reasoning },
+    ...folded.toolCalls === undefined ? {} : { toolCalls: folded.toolCalls },
+    ...folded.failure === undefined ? {} : { failure: folded.failure },
+  }
 }
 
 /**
@@ -237,17 +479,61 @@ export function liveStreamOf(
  * @returns the next state (null after a terminal/abandoned frame).
  */
 export function applyAssistantStreamFrame(
-  state: { startedAfterSeq: number; text: string; failure?: string } | null,
+  state: LiveStreamState | null,
   frame: SidebarqaAssistantStreamFrame,
-): { startedAfterSeq: number; text: string; failure?: string } | null {
+): LiveStreamState | null {
   if (frame.type === 'start') {
     return { startedAfterSeq: frame.startedAfterSeq, text: '' }
   }
   if (frame.type === 'chunk') {
     if (state === null) return null
-    const text = state.text + textOfStreamChunk(frame.chunk)
-    const failure = state.failure ?? failureOfStreamChunk(frame.chunk)
-    return failure === undefined ? { startedAfterSeq: state.startedAfterSeq, text } : { startedAfterSeq: state.startedAfterSeq, text, failure }
+    const chunk = frame.chunk as {
+      type?: unknown
+      id?: unknown
+      name?: unknown
+      argumentsDelta?: unknown
+      block?: unknown
+    } | null
+    let text = state.text + textOfStreamChunk(chunk)
+    let reasoning = (state.reasoning ?? '') + reasoningOfStreamChunk(chunk)
+    let toolCalls = state.toolCalls !== undefined ? state.toolCalls.map(item => ({ ...item })) : undefined
+
+    if (chunk !== null && typeof chunk === 'object') {
+      if (chunk.type === 'tool-call-delta' && typeof chunk.id === 'string') {
+        toolCalls ??= []
+        upsertLiveToolCall(
+          toolCalls,
+          chunk.id,
+          typeof chunk.name === 'string' ? chunk.name : undefined,
+          typeof chunk.argumentsDelta === 'string' ? chunk.argumentsDelta : '',
+        )
+      } else if (chunk.type === 'block-end' && chunk.block !== null && typeof chunk.block === 'object') {
+        const blk = chunk.block as { type?: unknown; id?: unknown; name?: unknown; arguments?: unknown; text?: unknown }
+        if (blk.type === 'tool-call' && typeof blk.id === 'string') {
+          toolCalls ??= []
+          upsertLiveToolCall(
+            toolCalls,
+            blk.id,
+            typeof blk.name === 'string' ? blk.name : undefined,
+            typeof blk.arguments === 'string' ? blk.arguments : '',
+            true,
+          )
+        } else if (blk.type === 'text' && text === '' && typeof blk.text === 'string') {
+          text = blk.text
+        } else if (blk.type === 'reasoning' && reasoning === '' && typeof blk.text === 'string') {
+          reasoning = blk.text
+        }
+      }
+    }
+
+    const failure = state.failure ?? failureOfStreamChunk(chunk)
+    return {
+      startedAfterSeq: state.startedAfterSeq,
+      text,
+      ...reasoning === '' ? {} : { reasoning },
+      ...toolCalls === undefined || toolCalls.length === 0 ? {} : { toolCalls },
+      ...failure === undefined ? {} : { failure },
+    }
   }
   // `end`: a committed attempt is followed by its durable message/attempt event,
   // which will replace the live row; an abandoned one never gets one.

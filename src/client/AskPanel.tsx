@@ -17,7 +17,15 @@ import type {
   SidebarqaTabComponentProps,
 } from '../context-types.ts'
 import type { SidebarqaHistoryStrategy } from '../config.ts'
-import { applyAssistantStreamFrame, lastEndSeedIndex, liveStreamOf, transcriptRowsOf, type TranscriptRow } from './answer.ts'
+import {
+  applyAssistantStreamFrame,
+  lastEndSeedIndex,
+  liveStreamOf,
+  transcriptRowsOf,
+  type LiveStreamState,
+  type TranscriptRow,
+  type TranscriptToolCall,
+} from './answer.ts'
 import {
   followUpAvailability,
   isFollowable,
@@ -44,28 +52,29 @@ interface AskPanelProps extends Omit<SidebarqaTabComponentProps, 'store'> {
   requestedChildId?: string | null
   /** Monotonic open counter used to trigger requested child focus and input autofocus. */
   dialogRevision?: number
+  /** Monotonic counter incremented by the header `+` button to start a new follow-up. */
+  newAskRevision?: number
   /** Notify the enclosing dialog whenever the active followed child changes. */
   onActiveSessionChange?: (childSessionId: string | null) => void
 }
 
 type Phase = 'idle' | 'asking' | 'answering' | 'error'
 
-/**
- * The in-flight answer as the live assistant frames report it. `startedAfterSeq`
- * is the durable log cut at attempt start: once a durable `assistant/message` or
- * `assistant/attempt` lands past it, that row replaces this live one.
- */
-interface LiveStream {
-  startedAfterSeq: number
-  text: string
-  failure?: string
-}
-
 /** Sort key for the live row: always after every durable row. */
 const LIVE_ROW_SEQ = Number.MAX_SAFE_INTEGER
 
 export function AskPanel(props: AskPanelProps) {
-  const { ctx, scope, visible, store, sidebar, requestedChildId, dialogRevision, onActiveSessionChange } = props
+  const {
+    ctx,
+    scope,
+    visible,
+    store,
+    sidebar,
+    requestedChildId,
+    dialogRevision,
+    newAskRevision,
+    onActiveSessionChange,
+  } = props
   // Follow the DSH language: t() reads at call time, so this single root
   // re-render re-localizes the whole subtree (keep it free of React.memo).
   const localeRevision = useLocaleRevision()
@@ -101,7 +110,6 @@ export function AskPanel(props: AskPanelProps) {
   }, [takeQuote, revision])
   const metaQuote = quoteConsumed ? null : openQuote
   const pendingQuote = metaQuote ?? snapshot.pendingBySession[sessionId] ?? null
-  const children = snapshot.parentToChildren[sessionId] ?? []
 
   const sessionList = useSyncExternalStore(
     (cb: () => void) => ctx.sessions.list.subscribe(cb),
@@ -188,7 +196,7 @@ export function AskPanel(props: AskPanelProps) {
   // The running answer's live deltas (assistant-stream frames). DSH 0.2.x no
   // longer writes durable `assistant/chunk`, so this is the only thing on screen
   // between `prompt` and the turn's settlement.
-  const [liveStream, setLiveStream] = useState<LiveStream | null>(null)
+  const [liveStream, setLiveStream] = useState<LiveStreamState | null>(null)
   const [anchorSeq, setAnchorSeq] = useState<number | null>(null)
   const [hasOlder, setHasOlder] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
@@ -207,7 +215,12 @@ export function AskPanel(props: AskPanelProps) {
   // first message lands.
   const rows = useMemo<TranscriptRow[]>(() => {
     const durable = transcriptRowsOf(loadedEvents)
-    if (liveStream === null || (liveStream.text === '' && liveStream.failure === undefined)) return durable
+    if (liveStream === null) return durable
+    const hasLiveContent = liveStream.text !== ''
+      || (liveStream.reasoning ?? '') !== ''
+      || (liveStream.toolCalls?.length ?? 0) > 0
+      || liveStream.failure !== undefined
+    if (!hasLiveContent) return durable
     // A settlement past the attempt's start replaces the live row. This also
     // covers the ordering where the durable event is appended before `end`.
     const settled = loadedEvents.some(({ event }) =>
@@ -217,6 +230,8 @@ export function AskPanel(props: AskPanelProps) {
     return [...durable, {
       role: 'assistant',
       text: liveStream.text,
+      ...liveStream.reasoning === undefined ? {} : { reasoning: liveStream.reasoning },
+      ...liveStream.toolCalls === undefined ? {} : { toolCalls: liveStream.toolCalls },
       seq: LIVE_ROW_SEQ,
       live: true,
       ...liveStream.failure === undefined ? {} : { failure: liveStream.failure },
@@ -260,6 +275,16 @@ export function AskPanel(props: AskPanelProps) {
       setError(null)
     }
   }, [requestedChildId, dialogRevision])
+
+  // Start a new follow-up when clicking the header `+` button.
+  useEffect(() => {
+    if (newAskRevision === undefined || newAskRevision === 0) return
+    setActiveChildId(null)
+    setPendingModel(null)
+    setPhase('idle')
+    setError(null)
+    inputRef.current?.focus()
+  }, [newAskRevision])
 
   // Seed the per-ask strategy selector — and the model seat's drafted default —
   // from the configured values. One request feeds both.
@@ -499,45 +524,6 @@ export function AskPanel(props: AskPanelProps) {
 
   return (
     <div className={css.root}>
-      {children.length > 0 && (
-        <div className={css.switcher}>
-          {children.map((id) => {
-            // A row survives an archive/delete in DSH (it lives in this plugin's
-            // own mapping), so it is classified on every render: an unavailable
-            // conversation is shown, labelled and NOT clickable — exactly like a
-            // stale row in 追问记录, and it can never strand the panel on a
-            // transcript that cannot be read.
-            const availability = availabilityOf(id)
-            const stale = !isFollowable(availability)
-            const label = titleOf(ctx, id)
-            const statusLabel = availability === 'archived' ? t('histArchived') : t('histDeleted')
-            return (
-              <button
-                key={id}
-                type="button"
-                className={[
-                  css.switcherItem,
-                  activeChildId === id ? css.switcherActive : '',
-                  stale ? css.switcherStale : '',
-                ].filter(Boolean).join(' ')}
-                title={stale ? `${label} · ${statusLabel}` : label}
-                disabled={stale}
-                onClick={() => { setActiveChildId(id); setPhase('idle'); setError(null) }}
-              >
-                {stale ? `${label} · ${statusLabel}` : label}
-              </button>
-            )
-          })}
-          <button
-            type="button"
-            className={css.newAsk}
-            onClick={() => { setActiveChildId(null); setPendingModel(null); setPhase('idle'); setError(null) }}
-          >
-            {t('askNewAsk')}
-          </button>
-        </div>
-      )}
-
       <div className={css.body} ref={scrollRef} onScroll={onScroll}>
         {staleStatus && activeChildId !== null && (
           <div className={css.staleNotice}>
@@ -696,6 +682,8 @@ function Transcript({
               : <AssistantRow
                   text={row.text}
                   streaming={streaming}
+                  {...row.reasoning === undefined ? {} : { reasoning: row.reasoning }}
+                  {...row.toolCalls === undefined ? {} : { toolCalls: row.toolCalls }}
                   {...row.failure === undefined ? {} : { failure: row.failure }}
                   labels={labels}
                 />}
@@ -706,19 +694,153 @@ function Transcript({
   )
 }
 
-/** One assistant message: raw markdown, no card (mirrors the main conversation).
- *  A failed/aborted attempt also carries its reason, and may still show the
- *  partial text the model produced before it failed. */
-function AssistantRow({ text, streaming, failure, labels }: {
+/** Extract a concise 1-line summary of raw JSON tool arguments for compact display. */
+function summarizeToolArgs(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed === '') return ''
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const rec = parsed as Record<string, unknown>
+      for (const key of ['path', 'file_path', 'command', 'cmd', 'query', 'q', 'url', 'pattern', 'name']) {
+        const v = rec[key]
+        if (typeof v === 'string' && v.trim() !== '') {
+          const single = v.trim().replace(/\s+/g, ' ')
+          return single.length > 42 ? `${single.slice(0, 41)}…` : single
+        }
+      }
+      for (const v of Object.values(rec)) {
+        if (typeof v === 'string' && v.trim() !== '') {
+          const single = v.trim().replace(/\s+/g, ' ')
+          return single.length > 42 ? `${single.slice(0, 41)}…` : single
+        }
+      }
+    }
+  } catch {
+    // non-JSON partial arguments during streaming
+  }
+  const single = trimmed.replace(/\s+/g, ' ')
+  return single.length > 42 ? `${single.slice(0, 41)}…` : single
+}
+
+function formatArgsPretty(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed === '') return ''
+  try {
+    return JSON.stringify(JSON.parse(trimmed), null, 2)
+  } catch {
+    return trimmed
+  }
+}
+
+/** Collapsible compact thinking block: open while actively thinking, collapses cleanly once text/tools run. */
+function ThinkingBlock({
+  reasoning,
+  streaming,
+  hasContentAfter,
+}: {
+  reasoning: string
+  streaming: boolean
+  hasContentAfter: boolean
+}) {
+  const [userOpen, setUserOpen] = useState<boolean | null>(null)
+  const activeThinking = streaming && !hasContentAfter
+  const open = userOpen ?? activeThinking
+
+  return (
+    <div className={css.processBox}>
+      <button
+        type="button"
+        className={css.processToggle}
+        aria-expanded={open}
+        onClick={() => { setUserOpen(!open) }}
+      >
+        <span className={activeThinking ? `${css.processDot} ${css.processDotActive}` : css.processDot} aria-hidden="true" />
+        <span className={css.processTitle}>
+          {activeThinking ? t('askThinking') : t('askThoughtTitle')}
+        </span>
+        <span className={css.processChevron} aria-hidden="true">{open ? '▾' : '▸'}</span>
+      </button>
+      {open && (
+        <div className={css.reasoningBody}>{reasoning}</div>
+      )}
+    </div>
+  )
+}
+
+/** Compact collapsible chip for one tool invocation + result/error. */
+function ToolCallChip({ tool }: { tool: TranscriptToolCall }) {
+  const [open, setOpen] = useState(false)
+  const summary = summarizeToolArgs(tool.arguments)
+  const statusLabel = tool.status === 'running'
+    ? t('askToolRunning')
+    : tool.status === 'error'
+      ? t('askToolError')
+      : t('askToolDone')
+  const badgeClass = tool.status === 'error'
+    ? css.toolStatusError
+    : tool.status === 'running'
+      ? css.toolStatusRunning
+      : css.toolStatusDone
+  const prettyArgs = formatArgsPretty(tool.arguments)
+  const hasDetails = prettyArgs !== '' || (tool.result !== undefined && tool.result !== '')
+
+  return (
+    <div className={css.toolCard}>
+      <button
+        type="button"
+        className={css.toolHead}
+        aria-expanded={hasDetails ? open : undefined}
+        disabled={!hasDetails}
+        onClick={() => { if (hasDetails) setOpen(v => !v) }}
+      >
+        <span className={badgeClass}>{statusLabel}</span>
+        <span className={css.toolName}>{tool.name}</span>
+        {summary !== '' && <span className={css.toolArgsSummary}>{summary}</span>}
+        {hasDetails && <span className={css.processChevron} aria-hidden="true">{open ? '▾' : '▸'}</span>}
+      </button>
+      {open && hasDetails && (
+        <div className={css.toolDetail}>
+          {prettyArgs !== '' && (
+            <div className={css.toolSection}>
+              <div className={css.toolSectionLabel}>{t('askToolArgs')}</div>
+              <pre className={css.toolPre}>{prettyArgs}</pre>
+            </div>
+          )}
+          {tool.result !== undefined && tool.result !== '' && (
+            <div className={css.toolSection}>
+              <div className={css.toolSectionLabel}>{t('askToolResult')}</div>
+              <pre className={tool.status === 'error' ? `${css.toolPre} ${css.toolPreError}` : css.toolPre}>{tool.result}</pre>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** One assistant message: optional reasoning, tool calls, error banner, and markdown text. */
+function AssistantRow({ text, reasoning, toolCalls, streaming, failure, labels }: {
   text: string
+  reasoning?: string
+  toolCalls?: readonly TranscriptToolCall[]
   streaming: boolean
   failure?: string
   /** Identity-stable per locale (see the AskPanel memo). */
   labels: MarkdownLabels
 }) {
+  const hasContentAfter = text !== '' || (toolCalls?.length ?? 0) > 0
   return (
     <div className={css.assistantRow}>
       <div className={css.assistantColumn}>
+        {reasoning !== undefined && reasoning !== '' && (
+          <ThinkingBlock reasoning={reasoning} streaming={streaming} hasContentAfter={hasContentAfter} />
+        )}
+        {toolCalls !== undefined && toolCalls.length > 0 && (
+          <div className={css.toolList}>
+            {toolCalls.map(tool => <ToolCallChip key={tool.id} tool={tool} />)}
+          </div>
+        )}
         {failure !== undefined && (
           <div className={css.turnFailure}>{t('askTurnFailed', { detail: failure })}</div>
         )}

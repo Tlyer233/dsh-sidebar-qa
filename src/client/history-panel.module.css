@@ -23,6 +23,9 @@
 .rootCompact .workspaceLabel {
   font-size: 11px;
   padding: 0 4px 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .rootCompact .mainRow,

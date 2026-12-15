@@ -240,13 +240,13 @@ describe('textOfStreamChunk / failureOfStreamChunk', () => {
 })
 
 describe('foldAssistantStreamRecords', () => {
-  it('folds packed text runs and raw text-delta chunks together', () => {
+  it('folds packed text/reasoning runs and raw chunks together', () => {
     const folded = foldAssistantStreamRecords([
       { type: 'text-chunks', time0: 1, index: 0, dt: [0, 1], texts: ['he', 'llo'] },
-      { type: 'reasoning-chunks', time0: 1, index: 0, dt: [0], texts: ['ignored'] },
+      { type: 'reasoning-chunks', time0: 1, index: 0, dt: [0], texts: ['thinking'] },
       { type: 'chunk', time: 3, chunk: { type: 'text-delta', index: 0, text: ' world' } },
     ])
-    expect(folded).toEqual({ text: 'hello world' })
+    expect(folded).toEqual({ text: 'hello world', reasoning: 'thinking' })
   })
 
   it('carries the finish failure of a failed attempt', () => {
@@ -324,5 +324,93 @@ describe('live assistant frames', () => {
       attemptId: 'a', startedAfterSeq: 7, turn: 0, step: 0, nextIndex: 2,
       stream: [{ type: 'text-chunks', time0: 0, index: 0, dt: [0], texts: ['partial'] }],
     } })).toEqual({ startedAfterSeq: 7, text: 'partial' })
+  })
+
+  it('tracks live reasoning deltas and tool call deltas + block-end', () => {
+    let state = applyAssistantStreamFrame(null, { type: 'start', attemptId: 'a', revision: 1, startedAfterSeq: 10, turn: 0, step: 0 })
+    state = applyAssistantStreamFrame(state, { type: 'chunk', attemptId: 'a', revision: 2, index: 0, time: 1, chunk: { type: 'reasoning-delta', text: '先检查' } })
+    state = applyAssistantStreamFrame(state, { type: 'chunk', attemptId: 'a', revision: 3, index: 1, time: 2, chunk: { type: 'tool-call-delta', id: 'c1', name: 'read_file', argumentsDelta: '{"path":' } })
+    state = applyAssistantStreamFrame(state, { type: 'chunk', attemptId: 'a', revision: 4, index: 2, time: 3, chunk: { type: 'tool-call-delta', id: 'c1', argumentsDelta: '"a.ts"}' } })
+    expect(state).toEqual({
+      startedAfterSeq: 10,
+      text: '',
+      reasoning: '先检查',
+      toolCalls: [{ id: 'c1', name: 'read_file', arguments: '{"path":"a.ts"}', status: 'running' }],
+    })
+  })
+})
+
+describe('reasoning and tool calls in durable transcript', () => {
+  it('captures assistant reasoning and pairs tool/call + tool/result across steps', () => {
+    const events = [
+      entry('user/message', { content: [{ type: 'text', text: '查版本' }] }, 1),
+      entry('assistant/message', {
+        message: {
+          content: [
+            { type: 'reasoning', text: '先读 package.json' },
+            { type: 'tool-call', id: 'call_1', name: 'read_file', arguments: '{"path":"package.json"}' },
+          ],
+        },
+      }, 2),
+      entry('tool/call', { callId: 'call_1', name: 'read_file', arguments: '{"path":"package.json"}' }, 3),
+      entry('tool/result', {
+        message: {
+          toolCallId: 'call_1',
+          isError: false,
+          content: [{ type: 'text', text: '{"version":"0.3.0"}' }],
+        },
+      }, 4),
+      entry('assistant/message', {
+        message: {
+          content: [
+            { type: 'reasoning', text: '已确认版本' },
+            { type: 'text', text: '版本是 0.3.0。' },
+          ],
+        },
+      }, 5),
+    ]
+    expect(transcriptRowsOf(events)).toEqual([
+      { role: 'user', text: '查版本', seq: 1 },
+      {
+        role: 'assistant',
+        text: '',
+        reasoning: '先读 package.json',
+        toolCalls: [{
+          id: 'call_1',
+          name: 'read_file',
+          arguments: '{"path":"package.json"}',
+          status: 'done',
+          result: '{"version":"0.3.0"}',
+        }],
+        seq: 2,
+      },
+      {
+        role: 'assistant',
+        text: '版本是 0.3.0。',
+        reasoning: '已确认版本',
+        seq: 5,
+      },
+    ])
+    // answerTextOf still returns clean text only for title generation.
+    expect(answerTextOf(events)).toBe('版本是 0.3.0。')
+  })
+
+  it('marks failed tool/result with error status and reason fallback', () => {
+    const events = [
+      entry('assistant/message', {
+        message: { content: [{ type: 'tool-call', id: 'c2', name: 'bash', arguments: '{"cmd":"false"}' }] },
+      }, 1),
+      entry('tool/result', {
+        message: { toolCallId: 'c2', isError: true, content: [] },
+        error: { name: 'ToolError', code: 'ENOENT', reason: 'not found' },
+      }, 2),
+    ]
+    expect(transcriptRowsOf(events)[0]?.toolCalls).toEqual([{
+      id: 'c2',
+      name: 'bash',
+      arguments: '{"cmd":"false"}',
+      status: 'error',
+      result: 'not found',
+    }])
   })
 })
