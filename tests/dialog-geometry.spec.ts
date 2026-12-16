@@ -1,20 +1,28 @@
 import { describe, expect, it } from 'vitest'
 import {
   adjustRectForSidebar,
+  clampContentScale,
   clampDialogRect,
+  CONTENT_SCALE_STEP,
+  DEFAULT_CONTENT_SCALE,
   DEFAULT_HEIGHT,
   DEFAULT_WIDTH_COMPACT,
   DEFAULT_WIDTH_WITH_SIDEBAR,
   defaultDialogRect,
   loadDialogRect,
+  loadDialogScale,
   loadHistorySidebarOpen,
+  MAX_CONTENT_SCALE,
+  MIN_CONTENT_SCALE,
   MIN_HEIGHT,
   MIN_WIDTH_COMPACT,
   MIN_WIDTH_WITH_SIDEBAR,
   moveDialogRect,
   resizeDialogRect,
   saveDialogRect,
+  saveDialogScale,
   saveHistorySidebarOpen,
+  stepContentScale,
   type StorageLike,
   VIEWPORT_MARGIN,
 } from '../src/client/dialog-geometry.ts'
@@ -107,5 +115,25 @@ describe('dialog-geometry', () => {
     expect(loadHistorySidebarOpen(storage)).toBe(false)
     saveHistorySidebarOpen(true, storage)
     expect(loadHistorySidebarOpen(storage)).toBe(true)
+  })
+
+  it('steps, clamps, persists, and restores conversation zoom scale cleanly', () => {
+    const storage = memoryStorage()
+    expect(loadDialogScale(storage)).toBe(DEFAULT_CONTENT_SCALE)
+
+    let scale = stepContentScale(DEFAULT_CONTENT_SCALE, -1)
+    expect(scale).toBe(Math.round((DEFAULT_CONTENT_SCALE - CONTENT_SCALE_STEP) * 100) / 100)
+    scale = stepContentScale(scale, -1)
+    expect(scale).toBe(0.8)
+
+    saveDialogScale(scale, storage)
+    expect(loadDialogScale(storage)).toBe(0.8)
+
+    expect(stepContentScale(MIN_CONTENT_SCALE, -2)).toBe(MIN_CONTENT_SCALE)
+    expect(stepContentScale(MAX_CONTENT_SCALE, 2)).toBe(MAX_CONTENT_SCALE)
+    expect(clampContentScale(Number.NaN)).toBe(DEFAULT_CONTENT_SCALE)
+
+    saveDialogScale(99, storage)
+    expect(loadDialogScale(storage)).toBe(MAX_CONTENT_SCALE)
   })
 })

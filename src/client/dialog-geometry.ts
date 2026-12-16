@@ -19,16 +19,22 @@ export type ResizeDirection = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 
 export const DIALOG_RECT_STORAGE_KEY = 'dsh-sidebar-qa:dialog-rect'
 export const DIALOG_SIDEBAR_STORAGE_KEY = 'dsh-sidebar-qa:dialog-sidebar-open'
+export const DIALOG_SCALE_STORAGE_KEY = 'dsh-sidebar-qa:dialog-scale'
 
 /** Compact defaults so the floating panel leaves the main conversation visible. */
 export const DEFAULT_WIDTH_WITH_SIDEBAR = 540
 export const DEFAULT_WIDTH_COMPACT = 410
 export const DEFAULT_HEIGHT = 440
-export const MIN_WIDTH_WITH_SIDEBAR = 420
-export const MIN_WIDTH_COMPACT = 300
-export const MIN_HEIGHT = 280
+export const MIN_WIDTH_WITH_SIDEBAR = 380
+export const MIN_WIDTH_COMPACT = 260
+export const MIN_HEIGHT = 240
 export const VIEWPORT_MARGIN = 12
 export const HISTORY_SIDEBAR_WIDTH = 172
+
+export const DEFAULT_CONTENT_SCALE = 1
+export const MIN_CONTENT_SCALE = 0.6
+export const MAX_CONTENT_SCALE = 1.4
+export const CONTENT_SCALE_STEP = 0.1
 
 export interface StorageLike {
   getItem(key: string): string | null
@@ -247,6 +253,47 @@ export function saveHistorySidebarOpen(
 ): void {
   try {
     storage?.setItem(DIALOG_SIDEBAR_STORAGE_KEY, open ? '1' : '0')
+  } catch {
+    // ignore
+  }
+}
+
+/** Clamp conversation zoom scale to supported bounds and two decimal places. */
+export function clampContentScale(scale: number): number {
+  if (!Number.isFinite(scale)) return DEFAULT_CONTENT_SCALE
+  const clamped = clamp(scale, MIN_CONTENT_SCALE, MAX_CONTENT_SCALE)
+  return Math.round(clamped * 100) / 100
+}
+
+/** Step conversation zoom scale by whole `CONTENT_SCALE_STEP` increments. */
+export function stepContentScale(scale: number, deltaSteps: number): number {
+  return clampContentScale(scale + deltaSteps * CONTENT_SCALE_STEP)
+}
+
+/** Read persisted conversation zoom scale, falling back to `DEFAULT_CONTENT_SCALE`. */
+export function loadDialogScale(
+  storage: StorageLike | undefined = globalThis.localStorage,
+): number {
+  try {
+    const raw = storage?.getItem(DIALOG_SCALE_STORAGE_KEY)
+    if (raw === null || raw === undefined || raw === '') return DEFAULT_CONTENT_SCALE
+    const parsed = Number(raw)
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return clampContentScale(parsed)
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_CONTENT_SCALE
+}
+
+/** Persist conversation zoom scale best-effort. */
+export function saveDialogScale(
+  scale: number,
+  storage: StorageLike | undefined = globalThis.localStorage,
+): void {
+  try {
+    storage?.setItem(DIALOG_SCALE_STORAGE_KEY, String(clampContentScale(scale)))
   } catch {
     // ignore
   }

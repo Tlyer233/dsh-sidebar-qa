@@ -31,13 +31,18 @@ import {
   clampDialogRect,
   defaultDialogRect,
   loadDialogRect,
+  loadDialogScale,
   loadHistorySidebarOpen,
+  MAX_CONTENT_SCALE,
+  MIN_CONTENT_SCALE,
   MIN_HEIGHT,
   minDialogWidth,
   moveDialogRect,
   resizeDialogRect,
   saveDialogRect,
+  saveDialogScale,
   saveHistorySidebarOpen,
+  stepContentScale,
   type DialogRect,
   type ResizeDirection,
   type ViewportSize,
@@ -120,6 +125,22 @@ function CollapseChevronIcon(): ReactNode {
   )
 }
 
+function ZoomOutIcon(): ReactNode {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M3.5 8H12.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function ZoomInIcon(): ReactNode {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 /**
  * Bind `ctx` and `store` to the `shell.overlay` floating dialog component.
  */
@@ -142,6 +163,7 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
 
     const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => loadHistorySidebarOpen())
     const [rect, setRect] = useState<DialogRect>(() => loadDialogRect(currentViewport(), loadHistorySidebarOpen()))
+    const [scale, setScale] = useState<number>(() => loadDialogScale())
     const [interacting, setInteracting] = useState(false)
     const [activeChildId, setActiveChildId] = useState<string | null>(null)
 
@@ -202,10 +224,19 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
         saveHistorySidebarOpen(nextOpen)
         setRect((prevRect) => {
           const nextRect = adjustRectForSidebar(prevRect, nextOpen, currentViewport())
+          rectRef.current = nextRect
           saveDialogRect(nextRect)
           return nextRect
         })
         return nextOpen
+      })
+    }, [])
+
+    const adjustScale = useCallback((deltaSteps: number): void => {
+      setScale((prev) => {
+        const next = stepContentScale(prev, deltaSteps)
+        saveDialogScale(next)
+        return next
       })
     }, [])
 
@@ -215,9 +246,17 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
     ): void => {
       if (event.button !== 0) return
       event.preventDefault()
+      const target = event.currentTarget
+      const pointerId = event.pointerId
+      try {
+        target.setPointerCapture?.(pointerId)
+      } catch {
+        // ignore if unsupported
+      }
       const startX = event.clientX
       const startY = event.clientY
       setInteracting(true)
+      let finished = false
 
       const onMove = (moveEvent: PointerEvent): void => {
         const next = onMoveDelta(moveEvent.clientX - startX, moveEvent.clientY - startY, currentViewport())
@@ -225,15 +264,24 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
         setRect(next)
       }
       const onEnd = (): void => {
+        if (finished) return
+        finished = true
         setInteracting(false)
         saveDialogRect(rectRef.current)
+        try {
+          if (target.hasPointerCapture?.(pointerId)) target.releasePointerCapture(pointerId)
+        } catch {
+          // ignore
+        }
         document.removeEventListener('pointermove', onMove)
         window.removeEventListener('pointerup', onEnd)
         window.removeEventListener('pointercancel', onEnd)
+        target.removeEventListener('lostpointercapture', onEnd)
       }
       document.addEventListener('pointermove', onMove)
       window.addEventListener('pointerup', onEnd)
       window.addEventListener('pointercancel', onEnd)
+      target.addEventListener('lostpointercapture', onEnd)
     }, [])
 
     const onHeaderPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>): void => {
@@ -314,6 +362,10 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
     }
 
     const toggleLabel = sidebarOpen ? t('dialogCollapseHistory') : t('dialogExpandHistory')
+    const scalePercent = Math.round(scale * 100)
+    const zoomOutLabel = t('dialogZoomOut', { percent: scalePercent })
+    const zoomInLabel = t('dialogZoomIn', { percent: scalePercent })
+    const askPaneStyle: CSSProperties | undefined = scale !== 1 ? { zoom: scale } : undefined
 
     const overlay = (
       <div className={css.overlayLayer} role="presentation">
@@ -364,6 +416,30 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
               )}
             </div>
             <div className={css.headerActions}>
+              <Tooltip label={zoomOutLabel} side="bottom" delayMs={300}>
+                <button
+                  type="button"
+                  data-no-drag="true"
+                  className={css.iconBtn}
+                  aria-label={zoomOutLabel}
+                  disabled={scale <= MIN_CONTENT_SCALE}
+                  onClick={() => { adjustScale(-1) }}
+                >
+                  <ZoomOutIcon />
+                </button>
+              </Tooltip>
+              <Tooltip label={zoomInLabel} side="bottom" delayMs={300}>
+                <button
+                  type="button"
+                  data-no-drag="true"
+                  className={css.iconBtn}
+                  aria-label={zoomInLabel}
+                  disabled={scale >= MAX_CONTENT_SCALE}
+                  onClick={() => { adjustScale(1) }}
+                >
+                  <ZoomInIcon />
+                </button>
+              </Tooltip>
               <button
                 type="button"
                 data-no-drag="true"
@@ -396,7 +472,7 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
                 </div>
               </aside>
             )}
-            <div className={css.askPane}>
+            <div className={css.askPane} style={askPaneStyle}>
               {askBody}
             </div>
           </div>
