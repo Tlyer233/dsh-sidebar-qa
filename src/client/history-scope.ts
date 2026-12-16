@@ -98,7 +98,7 @@ export function rootsOf(parentToChildren: Record<string, string[]>): string[] {
  */
 export function subtreeLatestUpdatedAt(
   id: string,
-  parentToChildren: Record<string, string[]>,
+  parentToChildren: Readonly<Record<string, readonly string[]>>,
   updatedAtOf: (sessionId: string) => number | undefined,
 ): number | undefined {
   const seen = new Set<string>()
@@ -204,14 +204,50 @@ export function canRemoveAvailability(availability: FollowUpAvailability): boole
   return availability === 'deleted'
 }
 
+interface SessionActivityRow {
+  readonly running?: unknown
+  readonly updatedAt?: unknown
+}
+
+function updatedAtOfRow(row: unknown): number | undefined {
+  if (row === null || typeof row !== 'object') return undefined
+  const value = (row as SessionActivityRow).updatedAt
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function isRunningRow(row: unknown): boolean {
+  if (row === null || typeof row !== 'object') return false
+  return (row as SessionActivityRow).running === true
+}
+
+function subtreeAnyRunning(
+  id: string,
+  parentToChildren: Readonly<Record<string, readonly string[]>>,
+  byId: Readonly<Record<string, unknown>>,
+): boolean {
+  const seen = new Set<string>()
+  const stack = [id]
+  while (stack.length > 0) {
+    const current = stack.pop() as string
+    if (seen.has(current)) continue
+    seen.add(current)
+    if (isRunningRow(byId[current])) return true
+    for (const child of parentToChildren[current] ?? []) stack.push(child)
+  }
+  return false
+}
+
 /**
- * The follow-up the panel selects by default: the NEWEST one it can actually
- * follow, or null. Never the newest at any cost — defaulting onto an archived
- * session is how the panel used to open onto a conversation it could not read.
+ * The follow-up the panel selects by default: the most recently active one
+ * (running first, then highest `updatedAt`, breaking ties by latest creation
+ * order) that can actually be followed, or null. Never the newest at any cost —
+ * defaulting onto an archived session is how the panel used to open onto a
+ * conversation it could not read.
  * @param children - the session's follow-ups, in creation order.
  * @param byId - the session feed's rows.
  * @param archivedSessionIds - the registry-global archive set.
  * @param feedReady - whether the session feed finished its first pull.
+ * @param parentToChildren - optional lineage map to include nested child activity.
  * @returns the id to select, or null when none is followable.
  */
 export function lastFollowableFollowUp(
@@ -219,14 +255,40 @@ export function lastFollowableFollowUp(
   byId: Readonly<Record<string, unknown>>,
   archivedSessionIds: ReadonlySet<string>,
   feedReady: boolean,
+  parentToChildren: Readonly<Record<string, readonly string[]>> = {},
 ): string | null {
+  let bestId: string | null = null
+  let bestRunning = false
+  let bestActivity = -1
+
   for (let index = children.length - 1; index >= 0; index -= 1) {
     const id = children[index]
-    if (id !== undefined && isFollowable(followUpAvailability(id, byId, archivedSessionIds, feedReady))) {
-      return id
+    if (id === undefined) continue
+    if (!isFollowable(followUpAvailability(id, byId, archivedSessionIds, feedReady))) continue
+
+    const running = subtreeAnyRunning(id, parentToChildren, byId)
+    const activity = subtreeLatestUpdatedAt(id, parentToChildren, sid => updatedAtOfRow(byId[sid])) ?? -1
+
+    if (bestId === null) {
+      bestId = id
+      bestRunning = running
+      bestActivity = activity
+      continue
+    }
+    if (running !== bestRunning) {
+      if (running) {
+        bestId = id
+        bestRunning = true
+        bestActivity = activity
+      }
+      continue
+    }
+    if (activity > bestActivity) {
+      bestId = id
+      bestActivity = activity
     }
   }
-  return null
+  return bestId
 }
 
 /**

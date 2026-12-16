@@ -199,6 +199,35 @@ describe('lastFollowableFollowUp', () => {
     expect(lastFollowableFollowUp(['pending1'], {}, new Set(), false)).toBe('pending1')
   })
 
+  it('picks the most recently active follow-up by updatedAt, running state, and subtree activity', () => {
+    const timedFeed = {
+      sky: { updatedAt: 9_000 },
+      ds: { updatedAt: 2_000 },
+      seek: { updatedAt: 5_000 },
+    }
+    expect(lastFollowableFollowUp(['sky', 'ds', 'seek'], timedFeed, new Set(), true)).toBe('sky')
+
+    // Archived follow-up is skipped even if its updatedAt is newest.
+    expect(lastFollowableFollowUp(['sky', 'ds', 'seek'], timedFeed, new Set(['sky']), true)).toBe('seek')
+
+    // Currently running follow-up takes precedence over idle ones.
+    const runningFeed = {
+      a: { updatedAt: 1_000, running: true },
+      b: { updatedAt: 9_000, running: false },
+    }
+    expect(lastFollowableFollowUp(['a', 'b'], runningFeed, new Set(), true)).toBe('a')
+
+    // Nested child activity counts toward its branch when parentToChildren is given.
+    const nestedFeed = {
+      c1: { updatedAt: 1_000 },
+      c1sub: { updatedAt: 9_500 },
+      c2: { updatedAt: 5_000 },
+    }
+    expect(
+      lastFollowableFollowUp(['c1', 'c2'], nestedFeed, new Set(), true, { p: ['c1', 'c2'], c1: ['c1sub'] }),
+    ).toBe('c1')
+  })
+
   it('returns null when nothing is followable, and for no children at all', () => {
     expect(lastFollowableFollowUp(['a'], {}, new Set(), true)).toBeNull()
     expect(lastFollowableFollowUp(['a'], {}, new Set(['a']), true)).toBeNull()

@@ -270,7 +270,13 @@ export function AskPanel(props: AskPanelProps) {
   useEffect(() => {
     const list = store.childrenOf(sessionId)
     const feed = ctx.sessions.list.getSnapshot()
-    setActiveChildId(lastFollowableFollowUp(list, feed.byId, archivedSetOf(ctx), feed.phase === 'ready'))
+    setActiveChildId(lastFollowableFollowUp(
+      list,
+      feed.byId,
+      archivedSetOf(ctx),
+      feed.phase === 'ready',
+      store.getSnapshot().parentToChildren,
+    ))
     setOptimisticPrompt(null)
     setTurnStartedAt(null)
     turnWatermarkRef.current = -1
@@ -301,7 +307,7 @@ export function AskPanel(props: AskPanelProps) {
   useEffect(() => {
     if (activeChildId !== null || optimisticPrompt !== null || pendingQuote !== null || phase !== 'idle') return
     const list = snapshot.parentToChildren[sessionId] ?? []
-    const next = lastFollowableFollowUp(list, sessionList.byId, archivedIds, feedReady)
+    const next = lastFollowableFollowUp(list, sessionList.byId, archivedIds, feedReady, snapshot.parentToChildren)
     if (next !== null) setActiveChildId(next)
   }, [activeChildId, archivedIds, feedReady, optimisticPrompt, pendingQuote, phase, sessionId, sessionList.byId, snapshot.parentToChildren])
 
@@ -1098,6 +1104,7 @@ function latestFollowableChild(ctx: Context, store: SidebarqaStore, sessionId: s
     feed.byId,
     archivedSetOf(ctx),
     feed.phase === 'ready',
+    store.getSnapshot().parentToChildren,
   )
 }
 
