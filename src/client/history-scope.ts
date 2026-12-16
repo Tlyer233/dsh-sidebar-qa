@@ -142,6 +142,14 @@ export function sessionStatus(
   return 'live'
 }
 
+/**
+ * Only permanently absent (`gone`) sessions offer manual removal from lineage;
+ * `archived` sessions stay marked so un-archiving in DSH stays consistent.
+ */
+export function canRemoveSessionStatus(status: SessionStatus): boolean {
+  return status === 'gone'
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // Follow-up availability (the 追问 panel's switcher)
 // ────────────────────────────────────────────────────────────────────────────
@@ -189,6 +197,11 @@ export function followUpAvailability(
  */
 export function isFollowable(availability: FollowUpAvailability): boolean {
   return availability !== 'archived' && availability !== 'deleted'
+}
+
+/** Only deleted follow-ups may be removed from lineage (archived ones can be unarchived). */
+export function canRemoveAvailability(availability: FollowUpAvailability): boolean {
+  return availability === 'deleted'
 }
 
 /**

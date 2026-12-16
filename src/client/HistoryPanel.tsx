@@ -18,6 +18,7 @@ import type { SidebarqaStore } from './store.ts'
 import { sidebarqaApi } from './api.ts'
 import { resolveCurrentSessionId } from './current-session.ts'
 import {
+  canRemoveSessionStatus,
   filterHistoryToWorkspace,
   rootsOf,
   sessionStatus,
@@ -189,10 +190,11 @@ function TreeNode(props: {
   const collapsed = store.isCollapsed(id)
 
   // Stale classification: archived (DSH-side archive, feed may still list it)
-  // or gone (deleted / not yet hydrated). Stale rows are non-navigable and
-  // offer a "移除" entry that prunes the whole subtree from the mapping.
+  // or gone (deleted / not yet hydrated). Stale rows are non-navigable; only
+  // gone (deleted) rows offer a "移除" entry so un-archiving in DSH stays consistent.
   const status = sessionStatus(id, sessionList.byId, archivedIds)
   const stale = status !== 'live'
+  const removable = canRemoveSessionStatus(status)
   const selected = !stale && activeSessionId === id
 
   // The row's recent-activity time: the newest `updatedAt` across the whole
@@ -238,7 +240,7 @@ function TreeNode(props: {
           )}
         </button>
         {time !== undefined && <span className={css.time}>{time}</span>}
-        {stale ? (
+        {removable ? (
           <button
             type="button"
             className={css.remove}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SidebarqaWorkspaceView } from '../src/context-types.ts'
 import {
+  canRemoveAvailability, canRemoveSessionStatus,
   filterHistoryToWorkspace, followUpAvailability, isFollowable, lastFollowableFollowUp,
   removeSubtree, rootsOf, sessionStatus, subtreeIds,
   subtreeLatestUpdatedAt, workspaceAllowedSessionIds, workspaceOwningSession,
@@ -166,6 +167,19 @@ describe('isFollowable', () => {
     expect(isFollowable('unknown')).toBe(true)
     expect(isFollowable('archived')).toBe(false)
     expect(isFollowable('deleted')).toBe(false)
+  })
+})
+
+describe('canRemoveSessionStatus / canRemoveAvailability', () => {
+  it('allows removal only for deleted/gone sessions, never archived ones', () => {
+    expect(canRemoveSessionStatus('live')).toBe(false)
+    expect(canRemoveSessionStatus('archived')).toBe(false)
+    expect(canRemoveSessionStatus('gone')).toBe(true)
+
+    expect(canRemoveAvailability('live')).toBe(false)
+    expect(canRemoveAvailability('unknown')).toBe(false)
+    expect(canRemoveAvailability('archived')).toBe(false)
+    expect(canRemoveAvailability('deleted')).toBe(true)
   })
 })
 

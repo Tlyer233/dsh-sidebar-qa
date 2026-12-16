@@ -30,6 +30,7 @@ import {
   type TranscriptToolCall,
 } from './answer.ts'
 import {
+  canRemoveAvailability,
   followUpAvailability,
   isFollowable,
   lastFollowableFollowUp,
@@ -649,14 +650,16 @@ export function AskPanel(props: AskPanelProps) {
             <div className={css.emptyHint}>
               {activeAvailability === 'archived' ? t('askStaleArchived') : t('askStaleDeleted')}
             </div>
-            <button
-              type="button"
-              className={css.staleRemove}
-              title={t('askStaleRemoveTitle')}
-              onClick={() => { removeStale(activeChildId) }}
-            >
-              {t('commonRemove')}
-            </button>
+            {activeAvailability !== null && canRemoveAvailability(activeAvailability) && (
+              <button
+                type="button"
+                className={css.staleRemove}
+                title={t('askStaleRemoveTitle')}
+                onClick={() => { removeStale(activeChildId) }}
+              >
+                {t('commonRemove')}
+              </button>
+            )}
           </div>
         )}
         {showTranscript && (
