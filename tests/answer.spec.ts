@@ -8,8 +8,11 @@ import {
   foldAssistantStreamRecords,
   hasSeedHistory,
   hasTurnEnded,
+  hasTurnEndedAfter,
+  hasUserMessageAfter,
   lastEndSeedIndex,
   liveStreamOf,
+  reasoningPreviewLine,
   textOfAssistantMessage,
   textOfStreamChunk,
   textOfUserMessage,
@@ -412,5 +415,45 @@ describe('reasoning and tool calls in durable transcript', () => {
       status: 'error',
       result: 'not found',
     }])
+  })
+})
+
+describe('live turn helpers', () => {
+  it('detects turn/end strictly after a watermark sequence', () => {
+    const events = [
+      entry('user/message', { content: [{ type: 'text', text: 'first' }] }, 1),
+      entry('turn/end', {}, 2),
+      entry('user/message', { content: [{ type: 'text', text: 'second' }] }, 3),
+    ]
+    expect(hasTurnEndedAfter(events, 2)).toBe(false)
+    expect(hasTurnEndedAfter(events, 1)).toBe(true)
+    expect(hasTurnEndedAfter([...events, entry('turn/end', {}, 4)], 3)).toBe(true)
+  })
+
+  it('detects non-empty user/message strictly after watermark/anchor sequence', () => {
+    const events = [
+      entry('user/message', { content: [{ type: 'text', text: 'parent question' }] }, 5),
+      entry('user/message', { source: { kind: 'plugin' }, content: [{ type: 'text', text: 'runtime ctx' }] }, 7),
+      entry('user/message', { content: [{ type: 'text', text: '   ' }] }, 8),
+    ]
+    expect(hasUserMessageAfter(events, 5)).toBe(false)
+    expect(
+      hasUserMessageAfter(
+        [...events, entry('user/message', { content: [{ type: 'text', text: 'follow up' }] }, 9)],
+        8,
+      ),
+    ).toBe(true)
+  })
+
+  it('extracts compact preview line from reasoning text', () => {
+    expect(reasoningPreviewLine('   \n  ', false)).toBe('')
+    expect(reasoningPreviewLine('**Checking files**\nDetails line 2', false)).toBe('Checking files')
+    expect(
+      reasoningPreviewLine(
+        '**First phase**\nline a\n\n**Second phase**\ncurrent partial',
+        true,
+      ),
+    ).toBe('Second phase')
+    expect(reasoningPreviewLine('Single unfinished line', true)).toBe('Single unfinished line')
   })
 })

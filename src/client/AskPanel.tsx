@@ -19,8 +19,11 @@ import type {
 import type { SidebarqaHistoryStrategy } from '../config.ts'
 import {
   applyAssistantStreamFrame,
+  hasTurnEndedAfter,
+  hasUserMessageAfter,
   lastEndSeedIndex,
   liveStreamOf,
+  reasoningPreviewLine,
   transcriptRowsOf,
   type LiveStreamState,
   type TranscriptRow,
@@ -52,13 +55,18 @@ interface AskPanelProps extends Omit<SidebarqaTabComponentProps, 'store'> {
   requestedChildId?: string | null
   /** Monotonic open counter used to trigger requested child focus and input autofocus. */
   dialogRevision?: number
-  /** Monotonic counter incremented by the header `+` button to start a new follow-up. */
-  newAskRevision?: number
   /** Notify the enclosing dialog whenever the active followed child changes. */
   onActiveSessionChange?: (childSessionId: string | null) => void
 }
 
 type Phase = 'idle' | 'asking' | 'answering' | 'error'
+
+interface OptimisticPrompt {
+  readonly text: string
+  readonly quoteText: string | null
+  readonly watermarkSeq: number
+  readonly startedAt: number
+}
 
 /** Sort key for the live row: always after every durable row. */
 const LIVE_ROW_SEQ = Number.MAX_SAFE_INTEGER
@@ -72,7 +80,6 @@ export function AskPanel(props: AskPanelProps) {
     sidebar,
     requestedChildId,
     dialogRevision,
-    newAskRevision,
     onActiveSessionChange,
   } = props
   // Follow the DSH language: t() reads at call time, so this single root
@@ -127,7 +134,8 @@ export function AskPanel(props: AskPanelProps) {
   const archivedIds = useMemo(() => archivedSetOf(ctx), [ctx, workspaceList])
 
   const [activeChildId, setActiveChildId] = useState<string | null>(null)
-  const manualNewAskRef = useRef(false)
+  const [optimisticPrompt, setOptimisticPrompt] = useState<OptimisticPrompt | null>(null)
+  const [turnStartedAt, setTurnStartedAt] = useState<number | null>(null)
   const [question, setQuestion] = useState('')
   const [phase, setPhase] = useState<Phase>('idle')
   const [error, setError] = useState<string | null>(null)
@@ -209,6 +217,21 @@ export function AskPanel(props: AskPanelProps) {
   // `throughSeq` the host did not hand out, so upward paging is only reachable
   // once the live follow has opened.
   const cursorRef = useRef<number | null>(null)
+  const pinnedToBottomRef = useRef(true)
+  const turnWatermarkRef = useRef(-1)
+  const seenRunningRef = useRef(false)
+
+  // Clear optimistic user prompt once its durable `user/message` event lands.
+  const optimisticDurable = optimisticPrompt !== null
+    && (activeChildId === null || !staleStatus)
+    && hasUserMessageAfter(
+      loadedEvents,
+      Math.max(optimisticPrompt.watermarkSeq, anchorSeq ?? -1),
+    )
+  useEffect(() => {
+    if (optimisticDurable) setOptimisticPrompt(null)
+  }, [optimisticDurable])
+  const visibleOptimistic = optimisticPrompt !== null && !optimisticDurable ? optimisticPrompt : null
 
   // The transcript rows derive from the loaded events plus the live stream
   // (the follow and the upward paging both append to `loadedEvents`). Declared
@@ -244,10 +267,14 @@ export function AskPanel(props: AskPanelProps) {
   // snapshot on purpose: this effect also clears the composer, so re-running it
   // on every session-feed tick would wipe a half-typed question.
   useEffect(() => {
-    manualNewAskRef.current = false
     const list = store.childrenOf(sessionId)
     const feed = ctx.sessions.list.getSnapshot()
     setActiveChildId(lastFollowableFollowUp(list, feed.byId, archivedSetOf(ctx), feed.phase === 'ready'))
+    setOptimisticPrompt(null)
+    setTurnStartedAt(null)
+    turnWatermarkRef.current = -1
+    seenRunningRef.current = false
+    pinnedToBottomRef.current = true
     setQuestion('')
     setPhase('idle')
     setError(null)
@@ -271,32 +298,27 @@ export function AskPanel(props: AskPanelProps) {
 
   // Hydrate active follow-up if host lineage arrives asynchronously after mount.
   useEffect(() => {
-    if (activeChildId !== null || manualNewAskRef.current || pendingQuote !== null || phase !== 'idle') return
+    if (activeChildId !== null || optimisticPrompt !== null || pendingQuote !== null || phase !== 'idle') return
     const list = snapshot.parentToChildren[sessionId] ?? []
     const next = lastFollowableFollowUp(list, sessionList.byId, archivedIds, feedReady)
     if (next !== null) setActiveChildId(next)
-  }, [activeChildId, archivedIds, feedReady, pendingQuote, phase, sessionId, sessionList.byId, snapshot.parentToChildren])
+  }, [activeChildId, archivedIds, feedReady, optimisticPrompt, pendingQuote, phase, sessionId, sessionList.byId, snapshot.parentToChildren])
 
   // Sync explicit child focus when opened from the in-dialog history list.
   useEffect(() => {
     if (requestedChildId !== undefined && requestedChildId !== null && requestedChildId !== '') {
-      manualNewAskRef.current = false
+      if (requestedChildId !== activeChildId) {
+        setOptimisticPrompt(null)
+        setTurnStartedAt(null)
+        turnWatermarkRef.current = -1
+        seenRunningRef.current = false
+        setPhase('idle')
+        setError(null)
+      }
+      pinnedToBottomRef.current = true
       setActiveChildId(requestedChildId)
-      setPhase('idle')
-      setError(null)
     }
   }, [requestedChildId, dialogRevision])
-
-  // Start a new follow-up when clicking the header `+` button.
-  useEffect(() => {
-    if (newAskRevision === undefined || newAskRevision === 0) return
-    manualNewAskRef.current = true
-    setActiveChildId(null)
-    setPendingModel(null)
-    setPhase('idle')
-    setError(null)
-    inputRef.current?.focus()
-  }, [newAskRevision])
 
   // Seed the per-ask strategy selector — and the model seat's drafted default —
   // from the configured values. One request feeds both.
@@ -441,17 +463,82 @@ export function AskPanel(props: AskPanelProps) {
     }
   }
 
-  // The transcript scrollport: reaching the top loads the older history.
+  const isTurnActive = phase === 'asking' || phase === 'answering' || activeRunning
+  useEffect(() => {
+    if (!isTurnActive) {
+      setTurnStartedAt(null)
+      return
+    }
+    setTurnStartedAt(prev => prev ?? Date.now())
+  }, [isTurnActive])
+
+  const liveStatusLabel = useMemo<string | null>(() => {
+    if (!isTurnActive) return null
+    if (phase === 'asking') return t('askStatusPreparing')
+    const minSeq = Math.max(turnWatermarkRef.current, anchorSeq ?? -1)
+    let tailAssistant: TranscriptRow | undefined
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const row = rows[i]
+      if (row !== undefined && row.role === 'assistant' && row.seq > minSeq) {
+        tailAssistant = row
+        break
+      }
+    }
+    if (tailAssistant?.toolCalls !== undefined) {
+      for (let i = tailAssistant.toolCalls.length - 1; i >= 0; i--) {
+        const tc = tailAssistant.toolCalls[i]
+        if (tc !== undefined && tc.status === 'running') {
+          return t('askStatusToolRunning', { name: tc.name })
+        }
+      }
+    }
+    if (tailAssistant?.live === true) {
+      if (tailAssistant.text !== '') return t('askStatusReplying')
+      if ((tailAssistant.reasoning ?? '') !== '') return t('askStatusThinking')
+    }
+    return t('askStatusWaiting')
+  }, [anchorSeq, isTurnActive, phase, rows])
+
+  // Keep the newest thinking/tool/streaming status in view while pinned to bottom.
+  useEffect(() => {
+    if (!visible) return
+    if (!isTurnActive && visibleOptimistic === null) return
+    if (!pinnedToBottomRef.current) return
+    if (anchorSeq !== null && !anchoredRef.current) return
+    const scrollEl = scrollRef.current
+    if (scrollEl === null) return
+    const frame = requestAnimationFrame(() => {
+      scrollEl.scrollTop = scrollEl.scrollHeight
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+    }
+  }, [anchorSeq, isTurnActive, liveStatusLabel, rows, visible, visibleOptimistic])
+
+  // The transcript scrollport: track bottom pin state and load older history near the top.
   const onScroll = (): void => {
     const el = scrollRef.current
     if (el === null) return
+    pinnedToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 48
     if (el.scrollTop <= 48) void loadOlder()
   }
 
-  // When the active follow-up finishes, leave the answering phase.
+  // Leave the answering phase once the turn finishes (either via running flip
+  // or durable `turn/end` for fast turns that settle before the list updates).
   useEffect(() => {
-    if (!activeRunning) setPhase(prev => (prev === 'answering' ? 'idle' : prev))
-  }, [activeRunning])
+    if (activeRunning) {
+      seenRunningRef.current = true
+      return
+    }
+    if (phase !== 'answering') return
+    const settledByEvent = hasTurnEndedAfter(
+      loadedEvents,
+      Math.max(turnWatermarkRef.current, anchorSeq ?? -1),
+    )
+    if (seenRunningRef.current || settledByEvent) {
+      setPhase('idle')
+    }
+  }, [activeRunning, anchorSeq, loadedEvents, phase])
 
   const submit = async (): Promise<void> => {
     const q = question.trim()
@@ -460,6 +547,23 @@ export function AskPanel(props: AskPanelProps) {
     // follow-up from the parent while the user believes they are continuing the
     // selected one. The composer is disabled in that state as well.
     if (q === '' || phase === 'asking' || staleStatus) return
+    const startedAt = Date.now()
+    const watermarkSeq = following === null
+      ? -1
+      : (loadedEvents[loadedEvents.length - 1]?.event.seq ?? -1)
+    turnWatermarkRef.current = watermarkSeq
+    seenRunningRef.current = false
+    pinnedToBottomRef.current = true
+    setTurnStartedAt(startedAt)
+    setOptimisticPrompt({
+      text: q,
+      quoteText: following === null && pendingQuote !== null && pendingQuote.text !== ''
+        ? pendingQuote.text
+        : null,
+      watermarkSeq,
+      startedAt,
+    })
+    setQuestion('')
     setPhase('asking')
     setError(null)
     setStrategyNote(null)
@@ -479,7 +583,6 @@ export function AskPanel(props: AskPanelProps) {
             if (next === 'answering') setPhase('answering')
           },
         )
-        manualNewAskRef.current = false
         setActiveChildId(result.sideSessionId)
         setPendingModel(null)
         // The inherit fork can degrade to compressed when the parent is
@@ -496,19 +599,21 @@ export function AskPanel(props: AskPanelProps) {
         await sendFollowUp(ctx, following, q)
         setPhase('answering')
       }
-      setQuestion('')
     } catch (err) {
+      setOptimisticPrompt(null)
+      setTurnStartedAt(null)
+      setQuestion(prev => (prev.trim() === '' ? q : prev))
       setPhase('error')
       setError(err instanceof Error ? err.message : String(err))
     }
   }
 
   const busy = phase === 'asking'
-  // A parked quote only owns the view while no follow-up is selected: the
-  // switcher can always return to an existing conversation, and the 新追问
-  // button returns to the parked quote (see resolveAskMode). A stale selection
-  // owns nothing — the panel refuses to follow it.
+  // A parked quote only owns the view while no follow-up is selected and no
+  // optimistic turn has started yet. A stale selection owns nothing — the panel
+  // refuses to follow it.
   const mode = resolveAskMode(pendingQuote !== null, following)
+  const showTranscript = !staleStatus && (mode === 'conversation' || visibleOptimistic !== null)
 
   // Consume the cross-plugin quote channel once (send or cancel both count).
   // The adapter already marked the payload itself consumed, so this only stops
@@ -520,7 +625,6 @@ export function AskPanel(props: AskPanelProps) {
   // Cancel a parked quote: clear both channels and return to the latest
   // follow-up that can be read, else the empty hint.
   const clearQuote = (): void => {
-    manualNewAskRef.current = false
     store.setPendingQuote(sessionId, null)
     consumeMeta()
     setActiveChildId(latestFollowableChild(ctx, store, sessionId))
@@ -530,7 +634,6 @@ export function AskPanel(props: AskPanelProps) {
 
   /** Drop a stale row (and its subtree) from this plugin's own mapping. */
   const removeStale = (id: string): void => {
-    manualNewAskRef.current = false
     store.removeSession(id)
     void sidebarqaApi.lineageRemove(id).catch(() => {})
     setActiveChildId(latestFollowableChild(ctx, store, sessionId))
@@ -556,17 +659,20 @@ export function AskPanel(props: AskPanelProps) {
             </button>
           </div>
         )}
-        {!staleStatus && mode === 'conversation' && (
+        {showTranscript && (
           <Transcript
             rows={rows}
             running={activeRunning}
+            optimisticPrompt={visibleOptimistic}
+            liveStatusLabel={liveStatusLabel}
+            turnStartedAt={visibleOptimistic?.startedAt ?? turnStartedAt}
             labels={markdownLabels}
             anchorSeq={anchorSeq}
             anchorRef={anchorRowRef}
             hasOlder={hasOlder}
           />
         )}
-        {!staleStatus && mode === 'start' && (
+        {!staleStatus && !showTranscript && mode === 'start' && (
           <div className={css.startHint}>
             {pendingQuote !== null && pendingQuote.text !== ''
               ? (
@@ -581,13 +687,12 @@ export function AskPanel(props: AskPanelProps) {
               : <div className={css.emptyHint}>{t('askNoQuoteHint')}</div>}
           </div>
         )}
-        {mode === 'empty' && !staleStatus && (
+        {mode === 'empty' && !showTranscript && !staleStatus && (
           <div className={css.emptyHint}>{t('askEmptyHint')}</div>
         )}
       </div>
 
       {strategyNote !== null && <div className={css.strategyNote}>{strategyNote}</div>}
-      {phase === 'asking' && <div className={css.busyHint}>{t('askPreparing')}</div>}
 
       {/* DSH-style composer card: the same capsule chrome as the main
           conversation's input bar — textarea on top, action row below
@@ -661,6 +766,9 @@ export function AskPanel(props: AskPanelProps) {
 function Transcript({
   rows,
   running,
+  optimisticPrompt,
+  liveStatusLabel,
+  turnStartedAt,
   anchorSeq,
   anchorRef,
   hasOlder,
@@ -668,17 +776,22 @@ function Transcript({
 }: {
   rows: readonly TranscriptRow[]
   running: boolean
+  optimisticPrompt: OptimisticPrompt | null
+  liveStatusLabel: string | null
+  turnStartedAt: number | null
   /** Identity-stable per locale (see the AskPanel memo). */
   labels: MarkdownLabels
   anchorSeq: number | null
   anchorRef: RefObject<HTMLDivElement>
   hasOlder: boolean
 }) {
-  if (rows.length === 0) {
+  if (rows.length === 0 && optimisticPrompt === null && liveStatusLabel === null) {
     return <div className={css.emptyHint}>{t('askGenerating')}</div>
   }
   const lastIndex = rows.length - 1
   let dividerPlaced = false
+  const optimisticIsAnchor = optimisticPrompt !== null && !dividerPlaced && anchorSeq !== null
+  if (optimisticIsAnchor) dividerPlaced = true
   return (
     <div className={css.transcript}>
       {rows.map((row, index) => {
@@ -706,6 +819,19 @@ function Transcript({
           </div>
         )
       })}
+      {optimisticPrompt !== null && (
+        <div key="optimistic-user" ref={optimisticIsAnchor ? anchorRef : undefined}>
+          {optimisticIsAnchor && (
+            <div className={css.seedDivider}>
+              {hasOlder ? t('askSeedDividerMore') : t('askSeedDivider')}
+            </div>
+          )}
+          <UserBubble quote={optimisticPrompt.quoteText} question={optimisticPrompt.text} />
+        </div>
+      )}
+      {liveStatusLabel !== null && (
+        <TurnStatusBar label={liveStatusLabel} startedAt={turnStartedAt} />
+      )}
     </div>
   )
 }
@@ -760,8 +886,16 @@ function ThinkingBlock({
   hasContentAfter: boolean
 }) {
   const [userOpen, setUserOpen] = useState<boolean | null>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
   const activeThinking = streaming && !hasContentAfter
   const open = userOpen ?? activeThinking
+  const preview = open ? '' : reasoningPreviewLine(reasoning, streaming)
+
+  useEffect(() => {
+    if (!open || !activeThinking) return
+    const el = bodyRef.current
+    if (el !== null) el.scrollTop = el.scrollHeight
+  }, [open, activeThinking, reasoning])
 
   return (
     <div className={css.processBox}>
@@ -775,10 +909,12 @@ function ThinkingBlock({
         <span className={css.processTitle}>
           {activeThinking ? t('askThinking') : t('askThoughtTitle')}
         </span>
+        {preview !== '' && <span className={css.processPreview}>{preview}</span>}
+        <span className={css.processSpacer} aria-hidden="true" />
         <span className={css.processChevron} aria-hidden="true">{open ? '▾' : '▸'}</span>
       </button>
       {open && (
-        <div className={css.reasoningBody}>{reasoning}</div>
+        <div className={css.reasoningBody} ref={bodyRef}>{reasoning}</div>
       )}
     </div>
   )
@@ -810,7 +946,10 @@ function ToolCallChip({ tool }: { tool: TranscriptToolCall }) {
         disabled={!hasDetails}
         onClick={() => { if (hasDetails) setOpen(v => !v) }}
       >
-        <span className={badgeClass}>{statusLabel}</span>
+        <span className={badgeClass}>
+          {tool.status === 'running' && <span className={css.toolRunningDot} aria-hidden="true" />}
+          {statusLabel}
+        </span>
         <span className={css.toolName}>{tool.name}</span>
         {summary !== '' && <span className={css.toolArgsSummary}>{summary}</span>}
         {hasDetails && <span className={css.processChevron} aria-hidden="true">{open ? '▾' : '▸'}</span>}
@@ -870,9 +1009,38 @@ function AssistantRow({ text, reasoning, toolCalls, streaming, failure, labels }
   )
 }
 
-/** One user message: strip the summary, render the quote as a blockquote, then the question. */
-function UserRow({ text }: { text: string }) {
-  const { quote, question } = parseUserMessage(text)
+/** Live turn status indicator rendered at the tail of an active transcript. */
+function TurnStatusBar({ label, startedAt }: { label: string; startedAt: number | null }) {
+  const [elapsedSec, setElapsedSec] = useState(0)
+
+  useEffect(() => {
+    if (startedAt === null) {
+      setElapsedSec(0)
+      return
+    }
+    const update = () => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)))
+    }
+    update()
+    const timer = window.setInterval(update, 1000)
+    return () => {
+      window.clearInterval(timer)
+    }
+  }, [startedAt])
+
+  return (
+    <div className={css.liveStatusBar} role="status" aria-live="polite">
+      <span className={`${css.processDot} ${css.processDotActive}`} aria-hidden="true" />
+      <span className={css.liveStatusText}>{label}</span>
+      {startedAt !== null && (
+        <span className={css.liveStatusElapsed}>{elapsedSec}s</span>
+      )}
+    </div>
+  )
+}
+
+/** One user message bubble, shared between durable events and optimistic prompts. */
+function UserBubble({ quote, question }: { quote: string | null; question: string }) {
   return (
     <div className={css.userRow}>
       <div className={css.userContent}>
@@ -883,6 +1051,12 @@ function UserRow({ text }: { text: string }) {
       </div>
     </div>
   )
+}
+
+/** One user message: strip the summary, render the quote as a blockquote, then the question. */
+function UserRow({ text }: { text: string }) {
+  const { quote, question } = parseUserMessage(text)
+  return <UserBubble quote={quote} question={question} />
 }
 
 /**

@@ -242,13 +242,15 @@ export async function askFollowUp(
   const sideSessionId = created.sessionId
   const context = await contextPromise
 
-  await tryRename(ctx, sideSessionId, followUpTitle(topicFromQuote(quote.text, prompts.fallbackTopic)))
-  await trySelectModel(
-    ctx,
-    sideSessionId,
-    config,
-    input.modelOverride ?? currentModel ?? (await catalogDefaultSelection(ctx)),
-  )
+  await Promise.all([
+    tryRename(ctx, sideSessionId, followUpTitle(topicFromQuote(quote.text, prompts.fallbackTopic))),
+    trySelectModel(
+      ctx,
+      sideSessionId,
+      config,
+      input.modelOverride ?? currentModel ?? (await catalogDefaultSelection(ctx)),
+    ),
+  ])
 
   const text = buildFirstMessage(context.text, quote, question, label, locale)
   await tryPrompt(ctx, sideSessionId, text)

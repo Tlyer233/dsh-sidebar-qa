@@ -557,3 +557,47 @@ export function answerTextOf(events: readonly SidebarqaHistoryEntry[]): string {
 export function hasTurnEnded(events: readonly SidebarqaHistoryEntry[]): boolean {
   return events.some(entry => entry.event.type === 'turn/end')
 }
+
+/** Whether a turn finished strictly after `minSeq` (used for live turn tracking). */
+export function hasTurnEndedAfter(events: readonly SidebarqaHistoryEntry[], minSeq: number): boolean {
+  return events.some(entry => entry.event.type === 'turn/end' && entry.event.seq > minSeq)
+}
+
+/** Whether a human user message landed strictly after `minSeq` (clears optimistic prompt). */
+export function hasUserMessageAfter(events: readonly SidebarqaHistoryEntry[], minSeq: number): boolean {
+  return events.some(entry =>
+    entry.event.type === 'user/message'
+    && entry.event.seq > minSeq
+    && textOfUserMessage(entry.event).trim() !== '',
+  )
+}
+
+/**
+ * Extract a concise 1-line summary of reasoning text for collapsed display
+ * (latest completed paragraph first line while streaming, else first line).
+ */
+export function reasoningPreviewLine(reasoning: string, streaming: boolean): string {
+  const cleaned = reasoning.trim()
+  if (cleaned === '') return ''
+  let summary = ''
+  if (streaming) {
+    let start = 0
+    const sep = /\r?\n(?:[\t ]*\r?\n)+/g
+    while (true) {
+      const next = sep.exec(cleaned)
+      const end = next === null ? cleaned.length : next.index + next[0].indexOf('\n')
+      const nl = cleaned.indexOf('\n', start)
+      if (nl !== -1 && nl <= end) {
+        const line = cleaned.slice(start, nl).trim()
+        if (line !== '') summary = line
+      }
+      if (next === null) break
+      start = next.index + next[0].length
+    }
+  }
+  if (summary === '') {
+    const nl = cleaned.indexOf('\n')
+    summary = (nl === -1 ? cleaned : cleaned.slice(0, nl)).trim()
+  }
+  return summary.replaceAll('**', '')
+}

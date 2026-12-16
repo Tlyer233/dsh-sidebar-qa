@@ -159,6 +159,17 @@
   color: var(--dsw-alias-label-primary);
 }
 
+@keyframes askProcessPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
 .processDot {
   width: 6px;
   height: 6px;
@@ -170,12 +181,26 @@
 .processDotActive {
   background: var(--dsw-alias-state-business-primary);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-business-primary) 24%, transparent);
+  animation: askProcessPulse 1.3s ease-in-out infinite;
 }
 
 .processTitle {
   font-weight: 500;
+  flex: none;
+}
+
+.processPreview {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-tertiary);
+  font-weight: 400;
+}
+
+.processSpacer {
+  flex: 1;
 }
 
 .processChevron {
@@ -248,8 +273,19 @@
 }
 
 .toolStatusRunning {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--dsw-alias-state-business-primary);
   background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
+}
+
+.toolRunningDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--dsw-alias-state-business-primary);
+  animation: askProcessPulse 1.2s ease-in-out infinite;
 }
 
 .toolStatusDone {
@@ -328,6 +364,31 @@
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* Live turn status bar (preparing / waiting / thinking / running tool / replying). */
+.liveStatusBar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 2px 2px;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.liveStatusText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.liveStatusElapsed {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-tertiary);
 }
 
 .userContent {
