@@ -140,15 +140,20 @@ async function tryForkParent(ctx: Context, parentSessionId: string): Promise<str
   return unwrapRemote(await ctx.remote.session.fork({ sessionId: parentSessionId }), 'fork').sessionId
 }
 
-/** Prompt a side session with the assembled first message (throws on failure). */
-async function tryPrompt(ctx: Context, sideSessionId: string, text: string): Promise<void> {
+/** Prompt a side session (throws on failure). */
+async function tryPrompt(
+  ctx: Context,
+  sideSessionId: string,
+  text: string,
+  mode: 'queue' | 'steer' = 'steer',
+): Promise<void> {
   unwrapRemote(
     await ctx.remote.session.prompt({
       // Client-minted identity the host persists on the accepted user message
       // (a required field since the Remote migration).
       requestId: mintRequestId(),
       sessionId: sideSessionId,
-      mode: 'queue',
+      mode,
       content: [{ type: 'text', text }],
     }),
     'prompt',
@@ -266,7 +271,7 @@ export async function askFollowUp(
  * the first message carries the compressed parent context, per PRD 6).
  */
 export async function sendFollowUp(ctx: Context, sideSessionId: string, question: string): Promise<void> {
-  await tryPrompt(ctx, sideSessionId, question)
+  await tryPrompt(ctx, sideSessionId, question, 'steer')
 }
 
 /**

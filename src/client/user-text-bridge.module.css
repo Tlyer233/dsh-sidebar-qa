@@ -1,0 +1,27 @@
+.quoteBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 6px;
+  padding: 5px 8px;
+  border-left: 2px solid color-mix(in srgb, currentColor 45%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  white-space: pre-wrap;
+  max-height: 96px;
+  overflow-y: auto;
+  font-size: 12px;
+  line-height: 17px;
+  opacity: 0.92;
+}
+
+.quoteLabel {
+  font-size: 10.5px;
+  line-height: 14px;
+  font-weight: 600;
+  opacity: 0.72;
+}
+
+.quoteText {
+  overflow-wrap: anywhere;
+}

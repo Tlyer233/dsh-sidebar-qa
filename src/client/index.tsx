@@ -14,11 +14,13 @@
  */
 import type { Context } from '../context-types.ts'
 import { createAskDialog } from './AskDialog.tsx'
+import { EmbeddedConversationSlot } from './EmbeddedConversation.tsx'
 import { createHeaderAskTab } from './HeaderAskTab.tsx'
 import { createSelectionAskAction } from './SelectionAskAction.tsx'
 import { installHeaderAskTab } from './header-slot.ts'
 import { installAskOverlay } from './overlay-slot.ts'
 import { installSelectionAction } from './selection-slot.ts'
+import { installUserTextQuote } from './user-text-bridge.tsx'
 import { sidebarqaApi } from './api.ts'
 import { attachLocale, en, LOCALE_NS, t, zh } from './locales.ts'
 import { attachModelsRemote } from './session-wire.ts'
@@ -161,7 +163,11 @@ export function apply(ctx: Context): void {
   // Mounted in DSH's frame-wide `shell.overlay` layer and per-session header
   // utilities seat (aligned beside 「对话」「轨迹」); no right-sidebar drawer tabs.
   const AskDialog = createAskDialog(ctx, store)
-  installAskOverlay(ctx, { component: AskDialog })
+  installAskOverlay(ctx, {
+    component: AskDialog,
+    conversationSlot: EmbeddedConversationSlot,
+  })
+  installUserTextQuote(ctx)
 
   const HeaderAskTab = createHeaderAskTab(ctx, store)
   installHeaderAskTab(ctx, { label: () => t('askPopoverButton'), component: HeaderAskTab })

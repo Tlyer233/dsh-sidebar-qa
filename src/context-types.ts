@@ -374,6 +374,33 @@ export interface SidebarqaSessionListSnapshot {
  * `typeof … !== 'function'` guards). The only public way to put a session on
  * screen is {@link SidebarqaUiWorkspaceService}.
  */
+/** Live session binding exposed via `ctx.sessions.binding(sessionId)`. */
+export interface SidebarqaSessionBinding {
+  readonly sessionId: string
+  readonly session: {
+    getSnapshot(): {
+      readonly running: boolean
+      readonly openState?: string
+      readonly blank?: boolean
+      readonly awaitingFirstTurn?: boolean
+      readonly promptAttempted?: boolean
+    }
+  }
+  readonly eventSource: {
+    getSnapshot(): { readonly entries: readonly { readonly type?: string; readonly event?: SidebarqaSessionEvent }[] }
+    subscribe(fn: () => void): () => void
+  }
+  readonly ctx: Context
+}
+
+/** One independent retention handle returned by `ctx.sessions.retain`. */
+export interface SidebarqaSessionReference {
+  readonly sessionId: string
+  readonly binding: SidebarqaSessionBinding
+  readonly ready: Promise<SidebarqaSessionBinding>
+  release(): void
+}
+
 export interface SidebarqaSessionsService {
   list: {
     getSnapshot(): SidebarqaSessionListSnapshot
@@ -388,6 +415,17 @@ export interface SidebarqaSessionsService {
   scope(sessionId: string): Context | undefined
   /** Resolve the session face behind an Agent-scoped context (from {@link scope}). */
   sessionOf(ctx: Context): SidebarqaSessionFace | undefined
+  /** Retain an exact Client generation and start its history opening. */
+  retain?(
+    target: string,
+    options: {
+      readonly source: string
+      readonly facets?: { readonly conversation?: true }
+      readonly signal?: AbortSignal
+    },
+  ): SidebarqaSessionReference
+  /** Borrow an already-retained Session binding without extending its lifetime. */
+  binding?(sessionId: string): SidebarqaSessionBinding | undefined
 }
 
 /**
@@ -981,6 +1019,40 @@ export interface SidebarqaNavQuote {
   role?: string
 }
 
+/** Structural `UserTextRule` node returned for a custom user-text transform. */
+export interface SidebarqaUserTextRuleNode {
+  readonly id: string
+  readonly start: number
+  readonly end: number
+  readonly data: Record<string, unknown>
+}
+
+/** Minimal structural mirror of `uiConversation` (`ctx.get('uiConversation')`). */
+export interface SidebarqaUiConversationService {
+  readonly userText?: {
+    register(rule: {
+      readonly id: string
+      readonly order: number
+      match(this: void, text: string, from: number, context?: unknown): SidebarqaUserTextRuleNode | undefined
+    }): () => void
+  }
+}
+
+/** Minimal structural mirror of `conversation` (`ctx.get('conversation')`). */
+export interface SidebarqaConversationService {
+  readonly input?: {
+    for(actx: Context): {
+      submit(mode?: 'queue' | 'steer', source?: 'click' | 'enter', allowEmpty?: boolean): void
+    }
+  }
+}
+
+/** Child-slot spec declared on a parent slot registration. */
+export interface SidebarqaSlotChildSpec {
+  readonly kind: 'single' | 'keyed' | 'list' | 'hoc' | 'chain'
+  readonly scope?: 'root' | 'session' | 'session-maybe'
+}
+
 /**
  * The slot registry DSH's UI is built on (`@deepseek-ai/dsh-client-ui-slots`,
  * a PLATFORM_MODULES seed word, so this face is always available to a dynamic
@@ -1018,6 +1090,8 @@ export interface SidebarqaSlotsService {
       order?: number
       /** A list entry's display text, re-read whenever the owner re-projects. */
       label?: string | (() => string)
+      /** Child slots declared by this slot entry. */
+      children?: Readonly<Record<string, SidebarqaSlotChildSpec>>
     },
     component: unknown,
   ): () => void
@@ -1103,6 +1177,10 @@ declare module 'cordis' {
      * fiber fails the entire web boot.
      */
     uiWorkspace: SidebarqaUiWorkspaceService
+    /** Native conversation user-text rule registry (`@deepseek-ai/dsh-client-ui-conversation`). */
+    uiConversation: SidebarqaUiConversationService
+    /** Native conversation input controller (`@deepseek-ai/dsh-client-ui-conversation`). */
+    conversation: SidebarqaConversationService
     /**
      * The typed client Remote service (DSH ≥ the `own RPC transport
      * contracts` refactor). It replaced `ctx.connection.api`, whose `api`

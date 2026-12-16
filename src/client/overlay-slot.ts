@@ -23,9 +23,12 @@ export const OVERLAY_DIALOG_ORDER = 100
  * @param ctx - client plugin context.
  * @param opts - React component rendered by the overlay slot.
  */
+/** Child single-session slot declared by the floating overlay for native ChatView embedding. */
+export const CONVERSATION_CHILD_SLOT = 'dsh-sidebar-qa:conversation'
+
 export function installAskOverlay(
   ctx: Context,
-  opts: { component: unknown },
+  opts: { component: unknown; conversationSlot?: unknown },
 ): void {
   let installed = false
 
@@ -34,11 +37,24 @@ export function installAskOverlay(
     const slots = slotsServiceOf(ctx)
     if (slots === undefined) return
     installed = true
-    ctx.effect(() => slots.inject(OVERLAY_SLOT, () => slots.register({
-      name: OVERLAY_SLOT,
-      id: OVERLAY_DIALOG_ID,
-      order: OVERLAY_DIALOG_ORDER,
-    }, opts.component)), 'dsh-sidebar-qa: ask dialog overlay')
+    ctx.effect(() => slots.inject(OVERLAY_SLOT, () => {
+      const disposeOverlay = slots.register({
+        name: OVERLAY_SLOT,
+        id: OVERLAY_DIALOG_ID,
+        order: OVERLAY_DIALOG_ORDER,
+        ...(opts.conversationSlot !== undefined
+          ? { children: { [CONVERSATION_CHILD_SLOT]: { kind: 'single', scope: 'session' } } }
+          : {}),
+      }, opts.component)
+      if (opts.conversationSlot === undefined) return disposeOverlay
+      const disposeChild = slots.inject(CONVERSATION_CHILD_SLOT, () => slots.register({
+        name: CONVERSATION_CHILD_SLOT,
+      }, opts.conversationSlot))
+      return () => {
+        disposeChild()
+        disposeOverlay()
+      }
+    }), 'dsh-sidebar-qa: ask dialog overlay')
   }
 
   ctx.effect(() => {

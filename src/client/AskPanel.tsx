@@ -47,6 +47,8 @@ import { ModelSelect } from './ModelSelect.tsx'
 import { ContextMeter } from './ContextMeter.tsx'
 import { resolveAskMode } from './ask-mode.ts'
 import { eventsOfRecords, followSession, mergeEntries, sessionAddress } from './session-wire.ts'
+import { RetainedConversation, type NativeHostSlots } from './EmbeddedConversation.tsx'
+import { canEmbedNativeConversation } from './user-text-bridge.tsx'
 import type { SidebarqaStore } from './store.ts'
 import css from './ask-panel.module.css'
 
@@ -58,6 +60,8 @@ interface AskPanelProps extends Omit<SidebarqaTabComponentProps, 'store'> {
   dialogRevision?: number
   /** Notify the enclosing dialog whenever the active followed child changes. */
   onActiveSessionChange?: (childSessionId: string | null) => void
+  /** Native host slot primitives for embedded DSH Conversation rendering. */
+  nativeHost?: NativeHostSlots
 }
 
 type Phase = 'idle' | 'asking' | 'answering' | 'error'
@@ -82,6 +86,7 @@ export function AskPanel(props: AskPanelProps) {
     requestedChildId,
     dialogRevision,
     onActiveSessionChange,
+    nativeHost,
   } = props
   // Follow the DSH language: t() reads at call time, so this single root
   // re-render re-localizes the whole subtree (keep it free of React.memo).
@@ -353,14 +358,20 @@ export function AskPanel(props: AskPanelProps) {
     if (visible) inputRef.current?.focus()
   }, [visible])
 
-  // Stream the active follow-up's transcript. The follow's opening window
-  // anchors the fork-seed boundary and hands out the log cut later pages must
+  const canEmbedNative = useMemo(
+    () => nativeHost !== undefined && canEmbedNativeConversation(ctx),
+    [ctx, nativeHost],
+  )
+  const useNativeConversation = !staleStatus && following !== null && canEmbedNative && nativeHost !== undefined
+
+  // Stream the active follow-up's transcript (only when native DSH embedding is unavailable).
+  // The follow's opening window anchors the fork-seed boundary and hands out the log cut later pages must
   // quote; every append after it arrives as its own frame, so the answer
   // streams in instead of landing on a 1.2s poll tick. Reopening the follow
   // (the tab was hidden, or the carrier reconnected) republishes that window,
   // which merges by seq so an upward-loaded inherited history is never lost.
   useEffect(() => {
-    if (following === null || !visible) return
+    if (following === null || !visible || useNativeConversation) return
     return followSession(ctx, following, {
       snapshot: ({ entries, cursor, hasMore, assistantStream }) => {
         cursorRef.current = cursor
@@ -396,7 +407,7 @@ export function AskPanel(props: AskPanelProps) {
   // the child's OWN events feed it — inherited parent history must not
   // contaminate the question/answer extraction.
   useEffect(() => {
-    if (following === null || loadedEvents.length === 0) return
+    if (following === null || useNativeConversation || loadedEvents.length === 0) return
     const ownEvents = anchorSeq === null
       ? loadedEvents
       : loadedEvents.filter(entry => entry.event.seq > anchorSeq)
@@ -646,6 +657,22 @@ export function AskPanel(props: AskPanelProps) {
     setActiveChildId(latestFollowableChild(ctx, store, sessionId))
     setPhase('idle')
     setError(null)
+  }
+
+  if (useNativeConversation && following !== null && nativeHost !== undefined) {
+    return (
+      <div className={css.root}>
+        <RetainedConversation
+          ctx={ctx}
+          store={store}
+          sessionId={following}
+          parentSessionId={sessionId}
+          nativeHost={nativeHost}
+          strategyNote={strategyNote}
+          onDismissStrategyNote={() => { setStrategyNote(null) }}
+        />
+      </div>
+    )
   }
 
   return (

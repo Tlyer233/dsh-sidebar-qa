@@ -22,6 +22,7 @@ import {
 } from 'react'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Context } from '../context-types.ts'
+import type { NativeHostSlots } from './EmbeddedConversation.tsx'
 import { AskPanel } from './AskPanel.tsx'
 import { HistoryPanel } from './HistoryPanel.tsx'
 import { resolveCurrentSessionId } from './current-session.ts'
@@ -56,6 +57,8 @@ const HostSidebarGlyph = iconOf('IconPanelLeftOutline', 14)
 
 export interface AskOverlaySlotProps {
   readonly useDocumentPortal?: () => ComponentType<{ readonly children?: ReactNode }>
+  readonly SessionProvider?: ComponentType<{ readonly session: unknown; readonly children?: ReactNode }>
+  readonly renderSlot?: (name: string, owner: Record<string, unknown>) => ReactNode
 }
 
 const RESIZE_HANDLES: readonly { dir: ResizeDirection; className: string }[] = [
@@ -84,7 +87,19 @@ function sessionTitleOf(ctx: Context, sessionId: string): string {
 /** Whether any inner popover/dropdown is currently expanded inside the card. */
 function hasExpandedPopup(card: HTMLElement | null): boolean {
   if (card === null) return false
-  return card.querySelector('[aria-expanded="true"]') !== null
+  return card.querySelector('[aria-expanded="true"], [role="listbox"], [role="menu"]') !== null
+}
+
+/** Whether a DSH modal/lightbox/dialog overlay is mounted outside our floating card. */
+function hasForegroundOverlay(card: HTMLElement | null): boolean {
+  if (typeof document === 'undefined') return false
+  const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]')
+  for (const el of dialogs) {
+    if (card !== null && (el === card || card.contains(el))) continue
+    const box = el.getBoundingClientRect()
+    if (box.width > 0 && box.height > 0) return true
+  }
+  return false
 }
 
 function SidebarToggleIcon(): ReactNode {
@@ -168,7 +183,7 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
       if (!open) return
       const onKeyDown = (event: KeyboardEvent): void => {
         if (event.key !== 'Escape') return
-        if (event.defaultPrevented || hasExpandedPopup(cardRef.current)) return
+        if (event.defaultPrevented || hasExpandedPopup(cardRef.current) || hasForegroundOverlay(cardRef.current)) return
         const active = document.activeElement
         if (cardRef.current !== null && active !== null && active !== document.body && !cardRef.current.contains(active)) {
           return
@@ -261,6 +276,11 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
       }
     }
 
+    const nativeHost: NativeHostSlots | undefined =
+      typeof props.SessionProvider === 'function' && typeof props.renderSlot === 'function'
+        ? { SessionProvider: props.SessionProvider, renderSlot: props.renderSlot }
+        : undefined
+
     const askBody = containPanel(sessionId, AskPanel, {
       ctx,
       scope: { sessionId },
@@ -270,6 +290,7 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
       requestedChildId: childSessionId,
       dialogRevision: revision,
       onActiveSessionChange: setActiveChildId,
+      nativeHost,
     })
 
     const historyBody = sidebarOpen
