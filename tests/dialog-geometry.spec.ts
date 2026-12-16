@@ -9,6 +9,7 @@ import {
   DEFAULT_WIDTH_COMPACT,
   DEFAULT_WIDTH_WITH_SIDEBAR,
   defaultDialogRect,
+  loadDialogFullscreen,
   loadDialogRect,
   loadDialogScale,
   loadHistorySidebarOpen,
@@ -19,6 +20,7 @@ import {
   MIN_WIDTH_WITH_SIDEBAR,
   moveDialogRect,
   resizeDialogRect,
+  saveDialogFullscreen,
   saveDialogRect,
   saveDialogScale,
   saveHistorySidebarOpen,
@@ -135,5 +137,11 @@ describe('dialog-geometry', () => {
 
     saveDialogScale(99, storage)
     expect(loadDialogScale(storage)).toBe(MAX_CONTENT_SCALE)
+
+    expect(loadDialogFullscreen(storage)).toBe(false)
+    saveDialogFullscreen(true, storage)
+    expect(loadDialogFullscreen(storage)).toBe(true)
+    saveDialogFullscreen(false, storage)
+    expect(loadDialogFullscreen(storage)).toBe(false)
   })
 })

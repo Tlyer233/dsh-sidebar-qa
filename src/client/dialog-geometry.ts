@@ -20,6 +20,7 @@ export type ResizeDirection = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 export const DIALOG_RECT_STORAGE_KEY = 'dsh-sidebar-qa:dialog-rect'
 export const DIALOG_SIDEBAR_STORAGE_KEY = 'dsh-sidebar-qa:dialog-sidebar-open'
 export const DIALOG_SCALE_STORAGE_KEY = 'dsh-sidebar-qa:dialog-scale'
+export const DIALOG_FULLSCREEN_STORAGE_KEY = 'dsh-sidebar-qa:dialog-fullscreen'
 
 /** Compact defaults so the floating panel leaves the main conversation visible. */
 export const DEFAULT_WIDTH_WITH_SIDEBAR = 540
@@ -294,6 +295,32 @@ export function saveDialogScale(
 ): void {
   try {
     storage?.setItem(DIALOG_SCALE_STORAGE_KEY, String(clampContentScale(scale)))
+  } catch {
+    // ignore
+  }
+}
+
+/** Load persisted fullscreen toggle state (defaults to `false`). */
+export function loadDialogFullscreen(
+  storage: StorageLike | undefined = globalThis.localStorage,
+): boolean {
+  try {
+    const raw = storage?.getItem(DIALOG_FULLSCREEN_STORAGE_KEY)
+    if (raw === '1' || raw === 'true') return true
+    if (raw === '0' || raw === 'false') return false
+  } catch {
+    // ignore
+  }
+  return false
+}
+
+/** Persist fullscreen toggle state best-effort. */
+export function saveDialogFullscreen(
+  fullscreen: boolean,
+  storage: StorageLike | undefined = globalThis.localStorage,
+): void {
+  try {
+    storage?.setItem(DIALOG_FULLSCREEN_STORAGE_KEY, fullscreen ? '1' : '0')
   } catch {
     // ignore
   }

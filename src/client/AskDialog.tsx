@@ -30,6 +30,7 @@ import {
   adjustRectForSidebar,
   clampDialogRect,
   defaultDialogRect,
+  loadDialogFullscreen,
   loadDialogRect,
   loadDialogScale,
   loadHistorySidebarOpen,
@@ -39,6 +40,7 @@ import {
   minDialogWidth,
   moveDialogRect,
   resizeDialogRect,
+  saveDialogFullscreen,
   saveDialogRect,
   saveDialogScale,
   saveHistorySidebarOpen,
@@ -57,7 +59,6 @@ import { useLocaleRevision } from './use-locale.ts'
 import css from './ask-dialog.module.css'
 
 const QuestionGlyph = iconOf('IconQuestionOutline', 14)
-const CloseGlyph = iconOf('IconCloseOutline', 14)
 const HostSidebarGlyph = iconOf('IconPanelLeftOutline', 14)
 
 export interface AskOverlaySlotProps {
@@ -127,16 +128,57 @@ function CollapseChevronIcon(): ReactNode {
 
 function ZoomOutIcon(): ReactNode {
   return (
-    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M3.5 8H12.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M3.5 8H12.5" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
     </svg>
   )
 }
 
 function ZoomInIcon(): ReactNode {
   return (
-    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function FullscreenIcon(): ReactNode {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M6 3.5H3.5V6M10 3.5H12.5V6M12.5 10V12.5H10M6 12.5H3.5V10"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+function ExitFullscreenIcon(): ReactNode {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M3.5 6H6V3.5M12.5 6H10V3.5M10 12.5V10H12.5M3.5 10H6V12.5"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+function CloseIcon(): ReactNode {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M4 4L12 12M12 4L4 12"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+      />
     </svg>
   )
 }
@@ -164,6 +206,7 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
     const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => loadHistorySidebarOpen())
     const [rect, setRect] = useState<DialogRect>(() => loadDialogRect(currentViewport(), loadHistorySidebarOpen()))
     const [scale, setScale] = useState<number>(() => loadDialogScale())
+    const [fullscreen, setFullscreen] = useState<boolean>(() => loadDialogFullscreen())
     const [interacting, setInteracting] = useState(false)
     const [activeChildId, setActiveChildId] = useState<string | null>(null)
 
@@ -171,6 +214,8 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
     rectRef.current = rect
     const sidebarOpenRef = useRef(sidebarOpen)
     sidebarOpenRef.current = sidebarOpen
+    const fullscreenRef = useRef(fullscreen)
+    fullscreenRef.current = fullscreen
 
     // Re-clamp persisted geometry cleanly on open and window resize.
     useEffect(() => {
@@ -240,6 +285,15 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
       })
     }, [])
 
+    const toggleFullscreen = useCallback((): void => {
+      setFullscreen((prev) => {
+        const next = !prev
+        fullscreenRef.current = next
+        saveDialogFullscreen(next)
+        return next
+      })
+    }, [])
+
     const startPointerTrack = useCallback((
       onMoveDelta: (dx: number, dy: number, viewport: ViewportSize) => DialogRect,
       event: ReactPointerEvent<HTMLElement>,
@@ -285,6 +339,7 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
     }, [])
 
     const onHeaderPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>): void => {
+      if (fullscreenRef.current) return
       const target = event.target as HTMLElement | null
       if (target?.closest('button, input, textarea, a, [data-no-drag="true"]') !== null) return
       const startRect = rectRef.current
@@ -295,12 +350,17 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
     const onHeaderDoubleClick = useCallback((event: { target: EventTarget | null }): void => {
       const target = event.target as HTMLElement | null
       if (target?.closest('button, input, textarea, a, [data-no-drag="true"]') !== null) return
+      if (fullscreenRef.current) {
+        toggleFullscreen()
+        return
+      }
       const next = defaultDialogRect(currentViewport(), sidebarOpenRef.current)
       setRect(next)
       saveDialogRect(next)
-    }, [])
+    }, [toggleFullscreen])
 
     const onResizePointerDown = useCallback((dir: ResizeDirection, event: ReactPointerEvent<HTMLDivElement>): void => {
+      if (fullscreenRef.current) return
       event.stopPropagation()
       const startRect = rectRef.current
       const minW = minDialogWidth(sidebarOpenRef.current)
@@ -354,17 +414,20 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
         })
       : null
 
-    const cardStyle: CSSProperties = {
-      left: `${String(rect.x)}px`,
-      top: `${String(rect.y)}px`,
-      width: `${String(rect.width)}px`,
-      height: `${String(rect.height)}px`,
-    }
+    const cardStyle: CSSProperties | undefined = fullscreen
+      ? undefined
+      : {
+          left: `${String(rect.x)}px`,
+          top: `${String(rect.y)}px`,
+          width: `${String(rect.width)}px`,
+          height: `${String(rect.height)}px`,
+        }
 
     const toggleLabel = sidebarOpen ? t('dialogCollapseHistory') : t('dialogExpandHistory')
     const scalePercent = Math.round(scale * 100)
     const zoomOutLabel = t('dialogZoomOut', { percent: scalePercent })
     const zoomInLabel = t('dialogZoomIn', { percent: scalePercent })
+    const fullscreenLabel = fullscreen ? t('dialogExitFullscreen') : t('dialogFullscreen')
     const askPaneStyle: CSSProperties | undefined = scale !== 1 ? { zoom: scale } : undefined
 
     const overlay = (
@@ -377,9 +440,10 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
           role="dialog"
           aria-modal="false"
           aria-label={dialogLabel}
+          data-fullscreen={fullscreen ? 'true' : 'false'}
           data-interacting={interacting ? 'true' : 'false'}
         >
-          {RESIZE_HANDLES.map(handle => (
+          {!fullscreen && RESIZE_HANDLES.map(handle => (
             <div
               key={handle.dir}
               className={handle.className}
@@ -440,16 +504,29 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
                   <ZoomInIcon />
                 </button>
               </Tooltip>
-              <button
-                type="button"
-                data-no-drag="true"
-                className={css.iconBtn}
-                aria-label={t('dialogClose')}
-                title={t('dialogClose')}
-                onClick={() => { store.closeAskDialog() }}
-              >
-                {CloseGlyph !== undefined ? <Glyph icon={CloseGlyph} /> : <span aria-hidden="true">×</span>}
-              </button>
+              <Tooltip label={fullscreenLabel} side="bottom" delayMs={300}>
+                <button
+                  type="button"
+                  data-no-drag="true"
+                  className={fullscreen ? `${css.iconBtn} ${css.iconBtnActive}` : css.iconBtn}
+                  aria-label={fullscreenLabel}
+                  aria-pressed={fullscreen}
+                  onClick={toggleFullscreen}
+                >
+                  {fullscreen ? <ExitFullscreenIcon /> : <FullscreenIcon />}
+                </button>
+              </Tooltip>
+              <Tooltip label={t('dialogClose')} side="bottom" delayMs={300}>
+                <button
+                  type="button"
+                  data-no-drag="true"
+                  className={css.iconBtn}
+                  aria-label={t('dialogClose')}
+                  onClick={() => { store.closeAskDialog() }}
+                >
+                  <CloseIcon />
+                </button>
+              </Tooltip>
             </div>
           </div>
           <div className={css.bodySplit}>
@@ -476,7 +553,7 @@ export function createAskDialog(ctx: Context, store: SidebarqaStore) {
               {askBody}
             </div>
           </div>
-          <div className={css.resizeGrip} aria-hidden="true" />
+          {!fullscreen && <div className={css.resizeGrip} aria-hidden="true" />}
         </div>
       </div>
     )
